@@ -47,6 +47,24 @@ pub struct Settings {
     pub esign: EsignSettings,
     pub ctsign: CtsignSettings,
     pub vnpt: VnptSettings,
+    /// Minutes an unlocked token may stay unused before it is locked again (0 = never).
+    pub token_session_minutes: TokenSessionMinutes,
+}
+
+/// `token_session_minutes`: a plain number in settings.json, 30 when absent. A newtype so that
+/// `Settings::default()` (first run, unreadable file) also gets 30 instead of 0 = never.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct TokenSessionMinutes(pub u32);
+
+impl TokenSessionMinutes {
+    pub const DEFAULT: u32 = 30;
+}
+
+impl Default for TokenSessionMinutes {
+    fn default() -> Self {
+        Self(Self::DEFAULT)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -66,9 +84,23 @@ impl Default for VnptSettings {
 }
 
 impl Settings {
+    /// Idle time after which unlocked tokens lock again: `None` for "never" (0), otherwise
+    /// capped at 24 hours (a hand-edited file may hold anything).
+    pub fn token_idle_limit(&self) -> Option<std::time::Duration> {
+        match self.token_session_minutes.0 {
+            0 => None,
+            minutes => Some(std::time::Duration::from_secs(
+                u64::from(minutes.min(crate::ctsign::session::MAX_IDLE_MINUTES)) * 60,
+            )),
+        }
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         if self.esign.port == 0 || self.ctsign.port == 0 || self.vnpt.port == 0 {
             return Err("Cổng phải từ 1 đến 65535".into());
+        }
+        if self.token_session_minutes.0 > crate::ctsign::session::MAX_IDLE_MINUTES {
+            return Err("Thời gian khóa lại token tối đa là 1440 phút (24 giờ)".into());
         }
         if self.esign.fallback_port == Some(0) {
             return Err("Cổng dự phòng ESIGN phải từ 1 đến 65535".into());
@@ -138,4 +170,62 @@ pub fn default_path() -> PathBuf {
     base.unwrap_or_else(|| PathBuf::from("."))
         .join("MacSigner")
         .join("settings.json")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn tokens_lock_again_after_30_minutes_by_default() {
+        assert_eq!(Settings::default().token_session_minutes.0, 30);
+        assert_eq!(
+            Settings::default().token_idle_limit(),
+            Some(Duration::from_secs(30 * 60))
+        );
+    }
+
+    #[test]
+    fn settings_files_from_before_the_field_still_load() {
+        let old =
+            r#"{"esign":{"enabled":true,"port":8768},"ctsign":{"enabled":false,"port":32001}}"#;
+        let settings: Settings = serde_json::from_str(old).unwrap();
+        assert_eq!(settings.token_session_minutes.0, 30);
+        assert!(settings.esign.enabled);
+        // Written back as a plain number.
+        let json = serde_json::to_value(&settings).unwrap();
+        assert_eq!(json["token_session_minutes"], 30);
+    }
+
+    #[test]
+    fn a_missing_settings_file_gives_the_default() {
+        let path = std::env::temp_dir().join("macsigner-no-such-settings.json");
+        assert_eq!(Settings::load(&path).unwrap(), Settings::default());
+    }
+
+    #[test]
+    fn zero_means_never_and_large_values_are_capped() {
+        let with = |minutes| Settings {
+            token_session_minutes: TokenSessionMinutes(minutes),
+            ..Settings::default()
+        };
+        assert_eq!(with(0).token_idle_limit(), None);
+        assert!(with(0).validate().is_ok());
+        assert_eq!(
+            with(5).token_idle_limit(),
+            Some(Duration::from_secs(5 * 60))
+        );
+        assert_eq!(
+            with(1440).token_idle_limit(),
+            Some(Duration::from_secs(24 * 3600))
+        );
+        assert!(with(1440).validate().is_ok());
+        // Saving refuses it; a file edited by hand is capped when read.
+        assert!(with(1441).validate().is_err());
+        assert_eq!(
+            with(u32::MAX).token_idle_limit(),
+            Some(Duration::from_secs(24 * 3600))
+        );
+    }
 }

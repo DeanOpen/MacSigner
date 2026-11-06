@@ -1,4 +1,5 @@
 import { Button, cn, Spinner } from "@heroui/react";
+import { useQueryClient } from "@tanstack/react-query";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import {
   ArrowLeft,
@@ -19,7 +20,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react
 import { api, isTauri, type Certificate, type Preferences } from "../../ipc/api";
 import { openPdf } from "../../lib/pdf";
 import { stampLines } from "../../lib/stamp";
-import { useCertificates, usePreferences } from "../../queries";
+import { refreshCertificates, useCertificates, usePreferences } from "../../queries";
 import { fileName, useApp } from "../../stores/app";
 import { formatDate, validity } from "../CertCard";
 import { PdfViewer } from "../PdfViewer";
@@ -138,6 +139,7 @@ function PanelSection({ title, aside, children }: { title: string; aside?: React
 
 function SignPanel({ doc, lines, onSigned }: { doc: PDFDocumentProxy; lines: string[]; onSigned: (output: string) => void }) {
   const app = useApp();
+  const qc = useQueryClient();
   const certs = useCertificates();
   const prefs = usePreferences();
   const [pin, setPin] = useState("");
@@ -177,6 +179,8 @@ function SignPanel({ doc, lines, onSigned }: { doc: PDFDocumentProxy; lines: str
       onSigned(result.output);
     } catch (e) {
       toast.error("Không ký được tài liệu", e);
+      // A token may have been locked again meanwhile; re-read which certificates need the PIN.
+      void refreshCertificates(qc);
     } finally {
       setPin("");
       setBusy(false);

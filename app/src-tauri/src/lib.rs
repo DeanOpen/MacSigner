@@ -1,6 +1,7 @@
 // Tauri shell around the `macsigner` signing core.
 mod bridge;
 mod commands;
+mod session;
 mod stamp;
 mod updater;
 mod usb;
@@ -42,6 +43,7 @@ pub fn run(initial_file: Option<String>) {
     let settings = Settings::load(&settings_path).unwrap_or_default();
     macsigner::activity::open(settings_path.with_file_name("activity.jsonl"));
     let signing = SigningState::default();
+    signing.set_token_idle_limit(settings.token_idle_limit());
     let ctsign = CtsignService::new(signing.clone()).expect("tokio runtime");
     // Browser signing requests are approved by the user in this window.
     let browser = Arc::new(bridge::BrowserSigning::default());
@@ -70,6 +72,7 @@ pub fn run(initial_file: Option<String>) {
         .manage(browser.clone())
         .setup(move |app| {
             usb::spawn(app.handle().clone());
+            session::spawn(app.handle().clone());
             browser.attach(app.handle().clone());
             updater::spawn(app.handle().clone(), browser.clone());
             if settings.esign.enabled {

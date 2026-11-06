@@ -108,6 +108,8 @@ export interface Settings {
   esign: { enabled: boolean; port: number; fallback_port: number | null; origins: string[] };
   ctsign: { enabled: boolean; port: number };
   vnpt: { enabled: boolean; port: number };
+  /** Minutes an unlocked token may stay unused before it locks again; 0 = never. */
+  token_session_minutes: number;
 }
 
 export type ServiceName = "esign" | "ctsign" | "vnpt";
@@ -156,6 +158,8 @@ export interface BrowserSignPrompt {
   /** Certificates matching the request, valid now. */
   certificates: Certificate[];
   timeoutSecs: number;
+  /** Why this prompt appears again (e.g. the token login was lost); absent otherwise. */
+  notice?: string | null;
 }
 
 export interface SignRequest {

@@ -2,6 +2,7 @@
 pub mod api;
 pub mod certificate;
 pub mod model;
+pub mod session;
 pub mod signing;
 
 pub const DEFAULT_PORT: u16 = 32001;

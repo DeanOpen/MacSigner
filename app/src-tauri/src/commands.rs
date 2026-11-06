@@ -125,10 +125,18 @@ pub(crate) fn same_serial(a: &str, b: &str) -> bool {
 }
 
 fn current_list(state: &AppState) -> CertList {
+    state.signing.expire_idle();
     let mut certificates = Vec::new();
     let tokens = state.tokens.lock().map(|t| t.clone()).unwrap_or_default();
+    // Tokens (module, slot) that a loaded identity already unlocked: PKCS#11 login belongs to the
+    // token, so its other certificates need no PIN either.
+    let mut unlocked: Vec<(std::path::PathBuf, u64)> = Vec::new();
     if let Ok(identities) = state.signing.identities.lock() {
         for identity in identities.iter() {
+            // The identity knows its own token; the scan list may have changed since.
+            if let Some(token) = identity.unlocked_token() {
+                unlocked.push((token.module.clone(), token.slot));
+            }
             let source = match identity.source() {
                 Source::WindowsStore => "store",
                 Source::File => "file",
@@ -144,7 +152,10 @@ fn current_list(state: &AppState) -> CertList {
         }
     }
     for token in tokens {
-        if let Some(d) = dto(&token.der, "token", true)
+        let needs_pin = !unlocked
+            .iter()
+            .any(|(module, slot)| *module == token.module && *slot == token.slot);
+        if let Some(d) = dto(&token.der, "token", needs_pin)
             && !certificates.iter().any(|c| same_serial(&c.id, &d.id))
         {
             certificates.push(d);
@@ -254,6 +265,7 @@ pub(crate) fn browser_candidates(
             .filter_map(|der| certificate::describe(der).ok().map(|i| i.serinumber))
             .collect()
     };
+    state.signing.expire_idle();
     load_store(state);
     let mut serials = allowed(state);
     if serials.is_empty() {
@@ -329,7 +341,11 @@ pub(crate) fn ensure_loaded(
                 return Err("Nhập mã PIN token để ký".into());
             }
         }
-        Some((der, _)) => return Ok(der),
+        Some((der, _)) => {
+            // An approved request keeps an unlocked token unlocked for another idle period.
+            state.signing.touch(serial);
+            return Ok(der);
+        }
         None => {}
     }
     let token = state
@@ -346,6 +362,11 @@ pub(crate) fn ensure_loaded(
         .ok_or("Không tìm thấy chứng thư đã chọn — hãy cắm token và bấm Tìm lại")?;
     let identity =
         signing::open_token(&token.module, token.slot, &token.key_id, pin).map_err(err)?;
+    // Slot ids are re-read when a lost login restarts the module; never sign with another
+    // token's certificate if they were renumbered since the last scan.
+    if identity.der() != token.der.as_slice() {
+        return Err("Token ở khe này đã thay đổi — hãy bấm Tìm lại".into());
+    }
     let der = identity.der().to_vec();
     state.signing.add(vec![identity]).map_err(err)?;
     Ok(der)
@@ -526,6 +547,8 @@ pub fn get_settings(state: State<'_, AppState>) -> CmdResult<Settings> {
 #[tauri::command]
 pub fn save_settings(state: State<'_, AppState>, settings: Settings) -> CmdResult<()> {
     settings.save(&state.settings_path)?;
+    // Applies at once, no restart: a shorter limit locks idle tokens on the next check.
+    state.signing.set_token_idle_limit(settings.token_idle_limit());
     *state.settings.lock().map_err(err)? = settings;
     Ok(())
 }

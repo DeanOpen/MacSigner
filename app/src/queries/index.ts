@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { coalesceScans, scanning } from "../lib/scan";
 import { api, type CertList, type Preferences, type Services, type Settings, type ServiceName } from "../ipc/api";
 
@@ -38,6 +38,18 @@ export function useCertificates() {
     },
   });
   return { ...query, rescan };
+}
+
+/**
+ * Re-reads the certificate list without scanning tokens, so a token that was locked again
+ * (idle time, lost login) shows as needing its PIN. A scan would talk to the token itself.
+ */
+export async function refreshCertificates(qc: QueryClient) {
+  try {
+    qc.setQueryData(keys.certs, await api.listCertificates(false));
+  } catch {
+    // The next full scan corrects the list.
+  }
 }
 
 /** USB tokens from the last scan; refreshed whenever a scan finishes. */
