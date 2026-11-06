@@ -4,8 +4,8 @@
 // and waits for `esign_answer`: the certificate the user chose and, for a
 // token, the PIN. Nothing is signed without that answer. The PIN is used for
 // this request's login only and is never logged or returned to the page.
-use crate::{AppState, commands};
-use macsigner::esign::bridge::{Backend, Key, KeyRequest, Zeroizing};
+use crate::{AppState, approval, commands};
+use macsigner::esign::bridge::{Backend, Key, KeyRequest, Refusal, Zeroizing};
 use serde::Serialize;
 use std::{
     collections::HashMap,
@@ -41,6 +41,10 @@ pub struct Prompt {
     pin_provided: bool,
     certificates: Vec<commands::CertDto>,
     timeout_secs: u64,
+    /// vInvoice getCert in the "once" mode: this choice also covers the next signing.
+    covers_next: bool,
+    /// The user approved this signing at the getCert before it; only the PIN may be missing.
+    pre_approved: bool,
 }
 
 #[derive(Default)]
@@ -75,6 +79,17 @@ impl BrowserSigning {
 
     fn ask(&self, app: &AppHandle, prompt: Prompt) -> Result<Answer, Box<dyn Error>> {
         let id = prompt.id;
+        let candidates: Vec<(&str, bool)> = prompt
+            .certificates
+            .iter()
+            .map(|c| (c.id.as_str(), c.needs_pin))
+            .collect();
+        if let Some(cert_id) = approval::unprompted_choice(prompt.pre_approved, &candidates) {
+            return Ok(Answer {
+                cert_id: Some(cert_id),
+                pin: None,
+            });
+        }
         let (sender, receiver) = mpsc::channel();
         self.waiting.lock().map_err(|e| e.to_string())?.insert(id, sender);
         if let Ok(mut current) = self.current.lock() {
@@ -93,7 +108,7 @@ impl BrowserSigning {
         }
         answer.map_err(|_| {
             let _ = app.emit("esign-sign-closed", id);
-            "Hết thời gian chờ người dùng xác nhận trong MacSigner".into()
+            Refusal::TimedOut.into()
         })
     }
 }
@@ -109,10 +124,7 @@ impl Backend for BrowserSigning {
         let state = app.state::<AppState>();
         let certificates = commands::browser_candidates(&state, |der| request.accepts(der));
         if certificates.is_empty() {
-            return Err(
-                "Không có chứng thư còn hiệu lực khớp yêu cầu (serial/MST); hãy cắm token rồi thử lại"
-                    .into(),
-            );
+            return Err(Refusal::NoCertificate.into());
         }
         let answer = self.ask(
             app,
@@ -127,9 +139,11 @@ impl Backend for BrowserSigning {
                 pin_provided: request.pin.is_some(),
                 certificates: certificates.clone(),
                 timeout_secs: WAIT.as_secs(),
+                covers_next: request.covers_next,
+                pre_approved: request.pre_approved,
             },
         )?;
-        let cert_id = answer.cert_id.ok_or("Người dùng đã từ chối yêu cầu ký")?;
+        let cert_id = answer.cert_id.ok_or(Refusal::Declined)?;
         if !certificates.iter().any(|c| commands::same_serial(&c.id, &cert_id)) {
             return Err("Chứng thư đã chọn không thuộc danh sách được phép".into());
         }

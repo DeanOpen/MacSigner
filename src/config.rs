@@ -47,6 +47,36 @@ pub struct Settings {
     pub esign: EsignSettings,
     pub ctsign: CtsignSettings,
     pub vnpt: VnptSettings,
+    pub vinvoice: VinvoiceSettings,
+}
+
+/// vInvoice: the Viettel e-invoice website's local signing helper (experimental).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VinvoiceSettings {
+    /// Start the WebSocket service when the application opens.
+    pub enabled: bool,
+    /// The page tries this port first for `signInvoices`.
+    pub port: u16,
+    /// Also listen on 8004, the page's other port ("tool type 1").
+    pub port_8004: bool,
+    /// Web origins allowed to call the service; gateway URLs must belong to them.
+    pub origins: Vec<String>,
+    /// "once" (default): one approval covers getCert and the signing right
+    /// after it (see `vinvoice::ticket`); "twice": a dialog for every request.
+    pub confirm_mode: String,
+}
+
+impl Default for VinvoiceSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            port: crate::vinvoice::DEFAULT_PORT,
+            port_8004: false,
+            origins: vec![crate::vinvoice::DEFAULT_ORIGIN.into()],
+            confirm_mode: crate::vinvoice::ticket::CONFIRM_ONCE.into(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -93,7 +123,37 @@ impl Settings {
         if self.vnpt.enabled {
             crate::vnpt::ensure_available()?;
         }
+        self.validate_vinvoice(&ports)?;
 
+        Ok(())
+    }
+
+    fn validate_vinvoice(&self, taken: &[Option<u16>]) -> Result<(), String> {
+        let v = &self.vinvoice;
+        if v.port == 0 {
+            return Err("Cổng phải từ 1 đến 65535".into());
+        }
+        if crate::vinvoice::ticket::ConfirmMode::parse(&v.confirm_mode).is_none() {
+            return Err("Chế độ xác nhận vInvoice phải là \"once\" hoặc \"twice\"".into());
+        }
+        if v.origins.is_empty() {
+            return Err("vInvoice cần ít nhất một origin được phép".into());
+        }
+        for origin in &v.origins {
+            crate::vinvoice::websocket::validate_origin(origin)?;
+        }
+        let second = v.port_8004.then_some(crate::vinvoice::SECOND_PORT);
+        if v.port_8004 && v.port == crate::vinvoice::SECOND_PORT {
+            return Err("vInvoice đã dùng cổng 8004, hãy tắt cổng 8004 phụ".into());
+        }
+        let mine = [Some(v.port), second];
+        if mine
+            .iter()
+            .flatten()
+            .any(|p| taken.contains(&Some(*p)) || *p == self.vnpt.port)
+        {
+            return Err("vInvoice không được dùng chung cổng với ESIGN, CTSIGN hoặc VNPT".into());
+        }
         Ok(())
     }
 

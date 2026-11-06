@@ -101,16 +101,21 @@ export interface Services {
   esign: ServiceState;
   ctsign: ServiceState;
   vnpt: ServiceState;
+  vinvoice: ServiceState;
   apiSigning: boolean;
 }
+
+/** vInvoice: one approval covers getCert and the signing after it ("once"), or a dialog for every request ("twice"). */
+export type ConfirmMode = "once" | "twice";
 
 export interface Settings {
   esign: { enabled: boolean; port: number; fallback_port: number | null; origins: string[] };
   ctsign: { enabled: boolean; port: number };
   vnpt: { enabled: boolean; port: number };
+  vinvoice: { enabled: boolean; port: number; port_8004: boolean; origins: string[]; confirm_mode: ConfirmMode };
 }
 
-export type ServiceName = "esign" | "ctsign" | "vnpt";
+export type ServiceName = "esign" | "ctsign" | "vnpt" | "vinvoice";
 
 export interface PortStatus {
   port: number;
@@ -129,7 +134,7 @@ export interface Check {
 export interface ActivityEntry {
   id: number;
   time: string;
-  channel: "app" | "esign" | "ctsign";
+  channel: "app" | "esign" | "ctsign" | "vinvoice";
   action: string;
   client: string;
   target: string;
@@ -156,6 +161,17 @@ export interface BrowserSignPrompt {
   /** Certificates matching the request, valid now. */
   certificates: Certificate[];
   timeoutSecs: number;
+  /** vInvoice getCert: this choice also covers the next signing for about 2 minutes. */
+  coversNext: boolean;
+  /** vInvoice signing the user already approved at getCert; only the PIN is still needed. */
+  preApproved: boolean;
+}
+
+/** Result of a vInvoice signing (event "vinvoice-result"): counts and generic text only. */
+export interface VinvoiceResult {
+  ok: boolean;
+  title: string;
+  body: string;
 }
 
 export interface SignRequest {
