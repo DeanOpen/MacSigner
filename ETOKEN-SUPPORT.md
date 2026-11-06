@@ -43,7 +43,7 @@ Tìm tên đơn vị đã bán USB ký số cho bạn (in trên USB hoặc trên
 | <img src="assets/ca-logos/safe-ca.jpg" alt="Safe-CA" width="96"> | Safe-CA | 🟡 Chưa test full | Có cho USB đời V1, V2 |
 | <img src="assets/ca-logos/smartsign.png" alt="SmartSign" width="96"> | SmartSign / Vina-CA | 🟡 Chưa test full | Có cho USB đời V6 |
 | <img src="assets/ca-logos/trustca.png" alt="TrustCA" width="96"> | TrustCA | 🟡 Chưa test full | Chưa đủ cho mọi đời USB |
-| <img src="assets/ca-logos/viettel-ca.jpg" alt="Viettel-CA" width="96"> | Viettel-CA | 🟡 Chưa test full | Một số bộ kết nối đời V0–V5 khởi tạo được; không xác nhận ký trên USB thật |
+| <img src="assets/ca-logos/viettel-ca.jpg" alt="Viettel-CA" width="96"> | Viettel-CA | 🟡 Chưa test full | Đời V5 đã thử trên Mac chip Apple với module OpenSC đã vá, xem [Viettel-CA V5 trên macOS](#viettel-ca-v5-trên-macos-apple-silicon); các đời khác và cổng thuế chưa thử |
 | <img src="assets/ca-logos/vnpay-ca.png" alt="VNPAY-CA" width="96"> | VNPAY-CA | ⚪ Chưa có bộ đọc USB | Đã phân tích phần mềm ký, chưa có bộ kết nối USB độc lập |
 | <img src="assets/ca-logos/vnpt-ca.jpg" alt="VNPT-CA" width="96"> | VNPT-CA | 🟡 Chưa test full | Đã thấy bộ kết nối Mac có Intel và ARM64 khi phân tích tĩnh; chưa chạy thử trên Mac |
 | <img src="assets/ca-logos/winca.png" alt="WINCA" width="96"> | WINCA | 🟡 Chưa test full | Lấy từ đại lý, chưa đối chiếu với hãng |
@@ -106,6 +106,32 @@ Hãy [mở một Issue](../../issues) và ghi:
 
 ---
 
+## Viettel-CA V5 trên macOS Apple silicon
+
+Viettel-CA vẫn là 🟡 trong bảng trên. Theo quy ước của tài liệu này, chỉ nâng trạng thái khi Pull Request có ảnh chụp màn hình chứng minh; phần dưới đây là ghi chú kỹ thuật, không phải ảnh chụp và không nâng mức hỗ trợ.
+
+**Đã kiểm chứng (một USB, một máy):**
+
+- USB token Viettel-CA đời **V5**, chip Feitian ePass2003 (ATR `3b9f958131fe9f006646530501001171df00003800002b`), bố cục tệp riêng của hãng trong DF `2003`.
+- Mac chip Apple (arm64). MacSigner nạp module OpenSC 0.27.1 có [bản vá riêng](third_party/opensc-viettel/README.md), tự tìm thấy ở `pkcs11/opensc/` cạnh ứng dụng, và liệt kê **hai chứng thư** trên token.
+- Ký một tệp PDF qua giao diện MacSigner bằng chứng thư trên token. Chữ ký được `openssl cms -verify` xác nhận. Lệnh kiểm tra này chỉ xác nhận chữ ký toán học, không xác nhận chuỗi tin cậy hay thu hồi.
+
+**Chưa kiểm chứng:**
+
+- Cổng thuế điện tử và các dịch vụ ESIGN/CTSIGN với USB này.
+- Các đời Viettel-CA khác (V0–V4, V6) và USB Feitian ePass2003 của hãng khác hoặc có bố cục tệp khác.
+- Mac Intel, các bản macOS khác, bản dựng universal (x86_64 chưa chạy thử).
+- Hướng đường dẫn Windows (32/64-bit) không bị thay đổi và không liên quan đến kết quả trên.
+- Số lượng USB thử là một; chưa thể kết luận về mọi lô hàng.
+
+Module là phần mềm LGPL-2.1 dựng từ mã nguồn OpenSC và bản vá trong kho này; cách dựng, mã kiểm tra, giấy phép và giới hạn nằm ở [`third_party/opensc-viettel/README.md`](third_party/opensc-viettel/README.md). Module chưa được đưa vào bản phát hành chính thức của MacSigner.
+
+> **Cảnh báo PIN.** Gõ PIN bằng bàn phím **ABC (tiếng Anh)**. Bộ gõ tiếng Việt (Telex/VNI) có thể biến PIN 8 ký tự thành 9 byte, token coi là PIN sai và **mất một lần thử**. Token bị khóa sau một số lần nhập sai liên tiếp và phải mở khóa qua nhà cung cấp.
+>
+> Liệt kê token lấy khoảng 6 giây vì nhiều lượt trao đổi bảo mật với thẻ; đây là bình thường. Chẩn đoán `macsigner esign token-diagnostics` không dùng PIN.
+
+---
+
 ## Dành cho contributor
 
 **21/26** nhà cung cấp đã được implement: MacSigner tự tìm và nạp thư viện PKCS#11 của hãng (ít nhất một phiên bản), danh sách nằm trong [`src/token/data/token-modules.json`](src/token/data/token-modules.json). Mỗi hãng có nhiều đời USB, nên con số này không phải tỷ lệ thiết bị đã chạy được. Trạng thái chỉ đúng cho những phiên bản phần mềm và thiết bị đã thử.
@@ -141,7 +167,7 @@ Danh sách nền gồm 26 CA công cộng trên [Vietnam RootCA](https://rootca.
 | --- | --- | --- | --- | --- |
 | <img src="assets/ca-logos/bkavca.jpg" alt="BkavCA" width="96">| BkavCA | Có | Chưa test full | Khởi tạo được 8 thành phần Windows 32/64-bit; chưa thử ký trên các đời USB |
 | <img src="assets/ca-logos/fpt-ca.png" alt="FPT-CA" width="96">| FPT-CA | Có ứng dụng đi kèm và gói V3/V4 từ nguồn phân phối | Chưa test full | Xác nhận tĩnh 4 bộ kết nối Windows 32/64-bit; bộ cài có chữ ký hợp lệ trên máy kiểm tra nhưng nguồn phân phối chưa được hãng xác nhận; chưa chạy bộ kết nối hoặc ký thật |
-| <img src="assets/ca-logos/viettel-ca.jpg" alt="Viettel-CA" width="96">| Viettel-CA | Có bộ cài V0, V2–V5; gói sửa V1/V2 và bản cập nhật V6 | Chưa test full | Khởi tạo được bản 32/64-bit V0, V2–V5 trên máy hiện tại; gói sửa V1 còn lỗi khởi tạo; chưa thử ký trên từng đời USB |
+| <img src="assets/ca-logos/viettel-ca.jpg" alt="Viettel-CA" width="96">| Viettel-CA | Có bộ cài V0, V2–V5; gói sửa V1/V2 và bản cập nhật V6 | Chưa test full | Khởi tạo được bản 32/64-bit V0, V2–V5 trên máy hiện tại; gói sửa V1 còn lỗi khởi tạo. Riêng V5 (Feitian ePass2003) đã đọc chứng thư và ký PDF thử trên macOS Apple silicon qua OpenSC đã vá, xem [`third_party/opensc-viettel`](third_party/opensc-viettel/README.md); chưa thử ký trên các đời USB khác |
 | <img src="assets/ca-logos/vnpt-ca.jpg" alt="VNPT-CA" width="96">| VNPT-CA | Có 7 gói Windows/macOS: eToken, Cyken, V8 và bản Token Manager mới | Chưa test full | Khởi tạo được 10 thành phần Windows 32/64-bit; xác nhận tĩnh thư viện macOS Intel/ARM; chưa thử ký trên USB VNPT và máy Mac |
 | <img src="assets/ca-logos/ca2.jpg" alt="CA2" width="96">| CA2 / Nacencomm | Có ba bộ | Đã đọc CA2 ACE, hai chứng thư, không PIN | Khởi tạo được 6/8 thành phần; đã sửa bộ phụ thuộc 64-bit đời đỏ/xanh; 2 thành phần đời cũ còn lỗi khởi tạo; chưa ký thật |
 | <img src="assets/ca-logos/safe-ca.jpg" alt="Safe-CA" width="96">| Safe-CA | Có V1 và V2 | Chưa test full | Khởi tạo được 4 thành phần Windows 32/64-bit; chưa thử ký trên USB Safe-CA |

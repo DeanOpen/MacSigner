@@ -186,6 +186,8 @@ Nếu nhà cung cấp chưa có bản cho Mac, bạn vẫn có thể dùng MacSi
 > [!IMPORTANT]
 > Đọc được chứng thư chưa có nghĩa là chắc chắn ký được bằng PIN. Việc kiểm chứng trên macOS theo từng nhà cung cấp và từng đời USB token vẫn đang tiếp tục. Xem bảng trạng thái chi tiết tại [ETOKEN-SUPPORT.md](ETOKEN-SUPPORT.md).
 
+> **Viettel-CA V5 (Feitian ePass2003) trên Mac chip Apple:** đã thử một USB với module OpenSC có bản vá riêng đặt ở `pkcs11/opensc/` (xem [third_party/opensc-viettel](third_party/opensc-viettel/README.md)): thấy hai chứng thư và ký được một PDF thử, chữ ký xác nhận được bằng OpenSSL. Chưa thử cổng thuế, các đời USB khác hay macOS khác; module chưa nằm trong bản phát hành. **Gõ PIN bằng bàn phím ABC, không dùng Telex/VNI**: PIN 8 ký tự có thể thành 9 byte và làm mất một lần thử; token khóa sau nhiều lần sai.
+
 <details>
 <summary><b>Token không hiện lên? Xem cách tự kiểm tra</b></summary>
 

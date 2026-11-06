@@ -1,0 +1,560 @@
+--- a/src/libopensc/card-epass2003.c
++++ b/src/libopensc/card-epass2003.c
+@@ -112,6 +112,7 @@
+ 	unsigned char bFipsCertification;	/* fips mode Alg */
+ 	unsigned char currAlg;		/* current Alg */
+ 	unsigned int  ecAlgFlags; 	/* Ec Alg mechanism type*/
++	unsigned short curDf;		/* DF selected last (0 = unknown); keeps the PIN state when a key is selected */
+ } epass2003_exdata;
+ 
+ #define REVERSE_ORDER4(x)	(			  \
+@@ -1865,13 +1866,14 @@
+ 		apdu.cse = (apdu.lc == 0) ? SC_APDU_CASE_1 : SC_APDU_CASE_3_SHORT;
+ 	}
+ 
+-	if (path[0] == 0x29) {	/* TODO:0x29 accords with FID prefix in profile  */
++	if (path[0] == 0x29 || path[0] == 0xA0) {	/* 0x29: FID prefix in profile; 0xA0: private key files of vendor-layout tokens (e.g. Viettel-CA) */
+ 		/* Not allowed to select private key file, so fake fci. */
+ 		/* 62 16 82 02 11 00 83 02 29 00 85 02 08 00 86 08 FF 90 90 90 FF FF FF FF */
+ 		apdu.resplen = 0x18;
+ 		memcpy(apdu.resp,
+ 		       "\x6f\x16\x82\x02\x11\x00\x83\x02\x29\x00\x85\x02\x08\x00\x86\x08\xff\x90\x90\x90\xff\xff\xff\xff",
+ 		       apdu.resplen);
++		apdu.resp[8] = path[0];
+ 		apdu.resp[9] = path[1];
+ 		apdu.sw1 = 0x90;
+ 		apdu.sw2 = 0x00;
+@@ -1934,6 +1936,13 @@
+ 	path.len = 2;
+ 
+ 	r = epass2003_select_fid_(card, &path, &file);
++	if (card->drv_data) {
++		epass2003_exdata *cur = (epass2003_exdata *)card->drv_data;
++		if (r == SC_SUCCESS && file && file->type == SC_FILE_TYPE_DF)
++			cur->curDf = (unsigned short)((id_hi << 8) | id_lo);
++		else if (r != SC_SUCCESS)
++			cur->curDf = 0;
++	}
+ 	LOG_TEST_RET(card->ctx, r, "APDU transmit failed");
+ 
+ 	if (file_out) {
+@@ -1997,7 +2006,13 @@
+ 		pathlen += 2;
+ 	}
+ 
+-	for (i = 0; i < pathlen - 2; i += 2) {
++	i = 0;
++	if (pathlen == 6 && card->drv_data
++			&& ((epass2003_exdata *)card->drv_data)->curDf == (unsigned short)((path[2] << 8) | path[3])) {
++		/* already inside that DF: selecting the MF again would drop the PIN's security status */
++		i = 4;
++	}
++	for (; i < pathlen - 2; i += 2) {
+ 		r = epass2003_select_fid(card, path[i], path[i + 1], NULL);
+ 		LOG_TEST_RET(card->ctx, r, "SELECT FILE (DF-ID) failed");
+ 	}
+@@ -2051,8 +2066,13 @@
+ 	*p++ = 0x81;
+ 	*p++ = 0x02;
+ 
+-	fid = 0x2900;
+-	fid += (unsigned short)(0x20 * (env->key_ref[0] & 0xff));
++	if ((env->flags & SC_SEC_ENV_FILE_REF_PRESENT) && !(env->flags & SC_SEC_ENV_KEY_REF_PRESENT) && env->file_ref.len >= 2) {
++		/* vendor layouts (e.g. Viettel-CA) keep private keys in other key files, such as 0x8000 */
++		fid = (unsigned short)((env->file_ref.value[env->file_ref.len - 2] << 8) | env->file_ref.value[env->file_ref.len - 1]);
++	} else {
++		fid = 0x2900;
++		fid += (unsigned short)(0x20 * (env->key_ref[0] & 0xff));
++	}
+ 	*p++ = fid >> 8;
+ 	*p++ = fid & 0xff;
+ 	r = (int)(p - sbuf);
+--- a/src/libopensc/pkcs15-syn.c
++++ b/src/libopensc/pkcs15-syn.c
+@@ -35,6 +35,8 @@
+ #include "pkcs15-syn.h"
+ #include "pkcs15-emulator-filter.h"
+ 
++#include "pkcs15-feitian.c"
++
+ // clang-format off
+ struct sc_pkcs15_emulator_handler builtin_emulators[] = {
+ 	{ "openpgp",	sc_pkcs15emu_openpgp_init_ex	},
+@@ -63,6 +65,7 @@
+ 	{ "esign",      sc_pkcs15emu_starcos_esign_init_ex },
+ 	{ "eOI",        sc_pkcs15emu_eoi_init_ex },
+ 	{ "dtrust",     sc_pkcs15emu_dtrust_init_ex },
++	{ "feitian",    sc_pkcs15emu_feitian_init_ex },
+ 	{ NULL, NULL }
+ };
+ 
+--- a/src/libopensc/pkcs15-syn.h
++++ b/src/libopensc/pkcs15-syn.h
+@@ -55,6 +55,7 @@
+ int sc_pkcs15emu_cardos_init_ex(sc_pkcs15_card_t *p15card,	struct sc_aid *);
+ int sc_pkcs15emu_nqapplet_init_ex(sc_pkcs15_card_t *p15card, struct sc_aid *);
+ int sc_pkcs15emu_starcos_esign_init_ex(sc_pkcs15_card_t *p15card, struct sc_aid *);
++int sc_pkcs15emu_feitian_init_ex(sc_pkcs15_card_t *p15card, struct sc_aid *);
+ int sc_pkcs15emu_skeid_init_ex(sc_pkcs15_card_t *p15card, struct sc_aid *);
+ int sc_pkcs15emu_eoi_init_ex(sc_pkcs15_card_t *p15card, struct sc_aid *);
+ int sc_pkcs15emu_dtrust_init_ex(sc_pkcs15_card_t *p15card, struct sc_aid *);
+--- /dev/null
++++ b/src/libopensc/pkcs15-feitian.c
+@@ -0,0 +1,457 @@
++/*
++ * PKCS#15 emulation for Feitian ePass2003 (FTCOS) tokens that store their
++ * objects in the vendor layout inside DF 2003 ("ENTERSAFE-ESPK"), as issued
++ * for example by Viettel-CA (token "V5").
++ *
++ * The token carries no PKCS#15 structure. Instead, DF 2003 holds working EFs
++ * whose content is a small little-endian record:
++ *
++ *   u32 0, u32 4, u32 class (1 = certificate, 2 = public key, 3 = private
++ *   key metadata), u32 1, u32 1, u32 0x201, ...
++ *
++ *   certificate (class 1): ... u32 label_len, label, u32 0x11, u32 der_len, DER
++ *   public key  (class 2): a PKCS#11 style attribute list, each item being
++ *                          u32 tag, u32 length, value:
++ *                            0x102       CKA_ID (20 bytes)
++ *                            0x120       modulus
++ *                            0x122       public exponent
++ *                            0x80000100  vendor attribute: file id of the
++ *                                        internal private key EF (e.g. 0x8000)
++ *
++ * Private keys live in internal EFs and never leave the token; signing uses the
++ * regular epass2003 driver with the key file taken from the object path.
++ * Nothing is ever written to the card, and no PIN is tried here.
++ *
++ * This file is intended to be #included from pkcs15-syn.c.
++ */
++
++#include <stdlib.h>
++#include <string.h>
++
++#include "common/compat_strlcpy.h"
++#include "internal.h"
++#include "log.h"
++#include "pkcs15.h"
++#include "cards.h"
++
++#define FT_DF_FID        0x2003
++#define FT_LABEL_FID     0x2440
++#define FT_SERIAL_FID    0x2460
++#define FT_MAX_EF_SIZE   8192
++#define FT_MAX_OBJECTS   8
++#define FT_HEADER_LEN    24
++#define FT_MAX_RECORD_SIZE 4096
++#define FT_PIN_REFERENCE 1 /* external key 1 inside DF 2003 answers the retry-counter query (key 2 does not exist) */
++
++struct ft_cert {
++	u8 *der;
++	size_t der_len;
++	char label[SC_PKCS15_MAX_LABEL_SIZE];
++};
++
++struct ft_key {
++	u8 id[20];
++	u8 *modulus;
++	size_t modulus_len;
++	unsigned int key_file;
++};
++
++static unsigned int
++ft_u32(const u8 *p)
++{
++	return (unsigned int)p[0] | ((unsigned int)p[1] << 8) | ((unsigned int)p[2] << 16) | ((unsigned int)p[3] << 24);
++}
++
++/* select an EF of the (already selected) DF 2003 by file id and return its size; the EF stays selected for ft_read_range() */
++static int
++ft_select_ef(sc_card_t *card, unsigned short fid, size_t *size)
++{
++	sc_path_t path;
++	sc_file_t *file = NULL;
++	const u8 p[] = {(u8)(fid >> 8), (u8)(fid & 0xFF)};
++	int r;
++
++	sc_path_set(&path, SC_PATH_TYPE_FILE_ID, p, sizeof(p), 0, 0);
++	r = sc_select_file(card, &path, &file);
++	if (r < 0)
++		return r;
++	if (file->type != SC_FILE_TYPE_WORKING_EF || file->size == 0 || file->size > FT_MAX_EF_SIZE) {
++		sc_file_free(file);
++		return SC_ERROR_INVALID_DATA;
++	}
++	*size = file->size;
++	sc_file_free(file);
++	return SC_SUCCESS;
++}
++
++static int
++ft_read_range(sc_card_t *card, size_t offset, u8 *buf, size_t count)
++{
++	int r = sc_read_binary(card, offset, buf, count, 0);
++
++	if (r < 0)
++		return r;
++	return (size_t)r == count ? SC_SUCCESS : SC_ERROR_INVALID_DATA;
++}
++
++/* read a whole EF */
++static int
++ft_read_ef(sc_card_t *card, unsigned short fid, u8 **out, size_t *out_len)
++{
++	size_t size;
++	u8 *buf;
++	int r = ft_select_ef(card, fid, &size);
++
++	if (r < 0)
++		return r;
++	buf = malloc(size);
++	if (!buf)
++		return SC_ERROR_OUT_OF_MEMORY;
++	r = ft_read_range(card, 0, buf, size);
++	if (r < 0) {
++		free(buf);
++		return r;
++	}
++	*out = buf;
++	*out_len = size;
++	return SC_SUCCESS;
++}
++
++/* find "u32 tag, u32 length, value" with an exact expected length (0 = any, <= 512) */
++static const u8 *
++ft_find_tag(const u8 *b, size_t len, unsigned int tag, size_t want, size_t *vlen)
++{
++	size_t i;
++
++	for (i = 0; i + 8 <= len; i++) {
++		size_t l;
++		if (ft_u32(b + i) != tag)
++			continue;
++		l = ft_u32(b + i + 4);
++		if (l == 0 || l > 512 || i + 8 + l > len)
++			continue;
++		if (want && l != want)
++			continue;
++		*vlen = l;
++		return b + i + 8;
++	}
++	return NULL;
++}
++
++static int
++ft_parse_cert(const u8 *b, size_t len, struct ft_cert *cert)
++{
++	size_t i, l;
++
++	for (i = 8; i + 4 < len; i++) {
++		size_t der_len;
++		if (b[i] != 0x30 || b[i + 1] != 0x82)
++			continue;
++		der_len = 4 + (((size_t)b[i + 2] << 8) | b[i + 3]);
++		if (i + der_len > len || ft_u32(b + i - 4) != der_len)
++			continue;
++
++		cert->der = malloc(der_len);
++		if (!cert->der)
++			return SC_ERROR_OUT_OF_MEMORY;
++		memcpy(cert->der, b + i, der_len);
++		cert->der_len = der_len;
++		cert->label[0] = '\0';
++		/* label sits before the type word (0x11) and is preceded by its own length */
++		for (l = 1; l < sizeof(cert->label) && l + 12 <= i; l++) {
++			size_t start = i - 8 - l;
++			if (ft_u32(b + start - 4) == l) {
++				memcpy(cert->label, b + start, l);
++				cert->label[l] = '\0';
++				break;
++			}
++		}
++		return SC_SUCCESS;
++	}
++	return SC_ERROR_INVALID_DATA;
++}
++
++static int
++ft_parse_key(const u8 *b, size_t len, struct ft_key *key)
++{
++	size_t l;
++	const u8 *v;
++
++	memset(key, 0, sizeof(*key));
++	v = ft_find_tag(b, len, 0x102, 20, &l);
++	if (!v)
++		return SC_ERROR_INVALID_DATA;
++	memcpy(key->id, v, 20);
++
++	v = ft_find_tag(b, len, 0x120, 0, &l);
++	if (!v || l < 64)
++		return SC_ERROR_INVALID_DATA;
++	key->modulus = malloc(l);
++	if (!key->modulus)
++		return SC_ERROR_OUT_OF_MEMORY;
++	memcpy(key->modulus, v, l);
++	key->modulus_len = l;
++
++	v = ft_find_tag(b, len, 0x80000100, 4, &l);
++	if (!v) {
++		free(key->modulus);
++		key->modulus = NULL;
++		return SC_ERROR_INVALID_DATA;
++	}
++	key->key_file = ft_u32(v) & 0xFFFF;
++	return SC_SUCCESS;
++}
++
++static int
++ft_contains(const u8 *hay, size_t hay_len, const u8 *needle, size_t needle_len)
++{
++	size_t i;
++
++	if (needle_len == 0 || needle_len > hay_len)
++		return 0;
++	for (i = 0; i + needle_len <= hay_len; i++)
++		if (hay[i] == needle[0] && memcmp(hay + i, needle, needle_len) == 0)
++			return 1;
++	return 0;
++}
++
++static void
++ft_trim_label(const u8 *raw, size_t len, char *out, size_t outsz)
++{
++	size_t n = len < outsz - 1 ? len : outsz - 1;
++
++	memcpy(out, raw, n);
++	out[n] = '\0';
++	while (n > 0 && (out[n - 1] == ' ' || out[n - 1] == '\0'))
++		out[--n] = '\0';
++}
++
++static int
++sc_pkcs15emu_feitian_init(sc_pkcs15_card_t *p15card)
++{
++	sc_card_t *card = p15card->card;
++	sc_context_t *ctx = card->ctx;
++	struct ft_cert certs[FT_MAX_OBJECTS];
++	struct ft_key keys[FT_MAX_OBJECTS];
++	struct ft_key pkeys[FT_MAX_OBJECTS];
++	int npkeys = 0;
++	unsigned int cert_fid[FT_MAX_OBJECTS];
++	int ncerts = 0, nkeys = 0, i, j, r;
++	u8 fids[256];
++	u8 *buf = NULL;
++	size_t buflen = 0;
++	sc_path_t df_path;
++	sc_file_t *df = NULL;
++	const u8 df_bytes[] = {0x3F, 0x00, (FT_DF_FID >> 8) & 0xFF, FT_DF_FID & 0xFF};
++	char token_label[SC_PKCS15_MAX_LABEL_SIZE] = "Feitian ePass2003";
++	char serial[33] = "";
++	int count;
++
++	LOG_FUNC_CALLED(ctx);
++
++	if (card->type != SC_CARD_TYPE_ENTERSAFE_FTCOS_EPASS2003)
++		LOG_FUNC_RETURN(ctx, SC_ERROR_WRONG_CARD);
++
++	memset(certs, 0, sizeof(certs));
++	memset(keys, 0, sizeof(keys));
++	memset(pkeys, 0, sizeof(pkeys));
++
++	sc_path_set(&df_path, SC_PATH_TYPE_PATH, df_bytes, sizeof(df_bytes), 0, 0);
++	r = sc_select_file(card, &df_path, &df);
++	if (r < 0 || !df)
++		LOG_FUNC_RETURN(ctx, SC_ERROR_WRONG_CARD);
++
++	/* token label EF must exist, otherwise this is not a vendor-layout token */
++	r = ft_read_ef(card, FT_LABEL_FID, &buf, &buflen);
++	if (r < 0) {
++		sc_file_free(df);
++		LOG_FUNC_RETURN(ctx, SC_ERROR_WRONG_CARD);
++	}
++	ft_trim_label(buf, buflen, token_label, sizeof(token_label));
++	free(buf);
++	buf = NULL;
++
++	if (ft_read_ef(card, FT_SERIAL_FID, &buf, &buflen) == SC_SUCCESS) {
++		size_t n = buflen > 16 ? 16 : buflen;
++		sc_bin_to_hex(buf, n, serial, sizeof(serial), 0);
++		free(buf);
++		buf = NULL;
++	}
++
++	/* enumerate the DF; EF selections by file id keep DF 2003 as the current directory */
++	r = sc_list_files(card, fids, sizeof(fids));
++	if (r < 0)
++		goto fail_wrong;
++	count = r / 2;
++
++	for (i = 0; i < count; i++) {
++		unsigned short fid = (unsigned short)((fids[2 * i] << 8) | fids[2 * i + 1]);
++		unsigned int cls;
++
++		if (fid == FT_LABEL_FID || fid == FT_SERIAL_FID)
++			continue;
++		{
++			u8 hdr[FT_HEADER_LEN];
++			size_t size = 0;
++
++			/* cheap check first: only the 24-byte header, then the whole record for certificates and public keys */
++			if (ft_select_ef(card, fid, &size) < 0 || size < 32 || size > FT_MAX_RECORD_SIZE)
++				continue;
++			if (ft_read_range(card, 0, hdr, sizeof(hdr)) < 0)
++				continue;
++			if (ft_u32(hdr) != 0 || ft_u32(hdr + 4) != 4 || ft_u32(hdr + 20) != 0x201)
++				continue;
++			cls = ft_u32(hdr + 8);
++			if ((cls < 1 || cls > 3) || (cls == 1 && ncerts >= FT_MAX_OBJECTS) || (cls == 2 && nkeys >= FT_MAX_OBJECTS) || (cls == 3 && npkeys >= FT_MAX_OBJECTS))
++				continue;
++			buf = malloc(size);
++			if (!buf)
++				continue;
++			memcpy(buf, hdr, sizeof(hdr));
++			if (ft_read_range(card, sizeof(hdr), buf + sizeof(hdr), size - sizeof(hdr)) < 0) {
++				free(buf);
++				buf = NULL;
++				continue;
++			}
++			buflen = size;
++		}
++		if (cls == 1) {
++			if (ft_parse_cert(buf, buflen, &certs[ncerts]) == SC_SUCCESS)
++				cert_fid[ncerts++] = fid;
++		} else if (cls == 2) {
++			if (ft_parse_key(buf, buflen, &keys[nkeys]) == SC_SUCCESS)
++				nkeys++;
++		} else if (ft_parse_key(buf, buflen, &pkeys[npkeys]) == SC_SUCCESS) {
++			npkeys++;
++		}
++		free(buf);
++		buf = NULL;
++	}
++
++	if (ncerts == 0 || nkeys == 0) {
++		r = SC_ERROR_WRONG_CARD;
++		goto cleanup;
++	}
++
++	/* token info */
++	sc_pkcs15_free_tokeninfo(p15card->tokeninfo);
++	p15card->tokeninfo = sc_pkcs15_tokeninfo_new();
++	if (!p15card->tokeninfo) {
++		r = SC_ERROR_OUT_OF_MEMORY;
++		goto cleanup;
++	}
++	free(p15card->tokeninfo->label);
++	p15card->tokeninfo->label = strdup(token_label);
++	free(p15card->tokeninfo->manufacturer_id);
++	p15card->tokeninfo->manufacturer_id = strdup("Feitian");
++	free(p15card->tokeninfo->serial_number);
++	p15card->tokeninfo->serial_number = strdup(serial[0] ? serial : "0");
++	p15card->tokeninfo->flags = SC_PKCS15_TOKEN_READONLY;
++	p15card->flags |= SC_PKCS15_CARD_FLAG_EMULATED;
++	sc_file_free(p15card->file_app);
++	p15card->file_app = df;
++	df = NULL;
++
++	/* user PIN (verified through the epass2003 external-key authentication) */
++	{
++		struct sc_pkcs15_auth_info pin_info;
++		struct sc_pkcs15_object pin_obj;
++
++		memset(&pin_info, 0, sizeof(pin_info));
++		memset(&pin_obj, 0, sizeof(pin_obj));
++		sc_pkcs15_format_id("01", &pin_info.auth_id);
++		pin_info.auth_type = SC_PKCS15_PIN_AUTH_TYPE_PIN;
++		pin_info.attrs.pin.reference = FT_PIN_REFERENCE;
++		pin_info.attrs.pin.flags = SC_PKCS15_PIN_FLAG_CASE_SENSITIVE | SC_PKCS15_PIN_FLAG_INITIALIZED | SC_PKCS15_PIN_FLAG_NEEDS_PADDING;
++		pin_info.attrs.pin.type = SC_PKCS15_PIN_TYPE_UTF8;
++		pin_info.attrs.pin.min_length = 4;
++		pin_info.attrs.pin.stored_length = 16;
++		pin_info.attrs.pin.max_length = 16;
++		pin_info.attrs.pin.pad_char = 0x00;
++		pin_info.tries_left = -1;
++		pin_info.max_tries = -1;
++		strlcpy(pin_obj.label, "User PIN", sizeof(pin_obj.label));
++		pin_obj.flags = SC_PKCS15_CO_FLAG_PRIVATE;
++		r = sc_pkcs15emu_add_pin_obj(p15card, &pin_obj, &pin_info);
++		if (r < 0)
++			goto cleanup;
++	}
++
++	/* every certificate whose public key matches a key record becomes a cert + private key pair */
++	for (i = 0; i < ncerts; i++) {
++		for (j = 0; j < nkeys; j++) {
++			struct sc_pkcs15_cert_info cert_info;
++			struct sc_pkcs15_object cert_obj;
++			struct sc_pkcs15_prkey_info prkey_info;
++			struct sc_pkcs15_object prkey_obj;
++			unsigned int prv_file = keys[j].key_file;
++			int q;
++			u8 key_path[6];
++
++			if (!ft_contains(certs[i].der, certs[i].der_len, keys[j].modulus, keys[j].modulus_len))
++				continue;
++			for (q = 0; q < npkeys; q++)
++				if (memcmp(pkeys[q].id, keys[j].id, 20) == 0) {
++					prv_file = pkeys[q].key_file; /* e.g. 0xA020: the hidden private key file */
++					break;
++				}
++			key_path[0] = 0x3F;
++			key_path[1] = 0x00;
++			key_path[2] = (FT_DF_FID >> 8) & 0xFF;
++			key_path[3] = FT_DF_FID & 0xFF;
++			key_path[4] = (u8)(prv_file >> 8);
++			key_path[5] = (u8)(prv_file & 0xFF);
++
++			memset(&cert_info, 0, sizeof(cert_info));
++			memset(&cert_obj, 0, sizeof(cert_obj));
++			cert_info.id.len = 20;
++			memcpy(cert_info.id.value, keys[j].id, 20);
++			cert_info.value.value = certs[i].der;
++			cert_info.value.len = certs[i].der_len;
++			certs[i].der = NULL; /* ownership moves to the cert info */
++			strlcpy(cert_obj.label, certs[i].label[0] ? certs[i].label : "Certificate", sizeof(cert_obj.label));
++			r = sc_pkcs15emu_add_x509_cert(p15card, &cert_obj, &cert_info);
++			if (r < 0)
++				goto cleanup;
++
++			memset(&prkey_info, 0, sizeof(prkey_info));
++			memset(&prkey_obj, 0, sizeof(prkey_obj));
++			prkey_info.id = cert_info.id;
++			prkey_info.usage = SC_PKCS15_PRKEY_USAGE_SIGN | SC_PKCS15_PRKEY_USAGE_NONREPUDIATION;
++			prkey_info.native = 1;
++			prkey_info.key_reference = -1; /* the key file comes from the path */
++			prkey_info.modulus_length = keys[j].modulus_len * 8;
++			prkey_info.access_flags = SC_PKCS15_PRKEY_ACCESS_SENSITIVE | SC_PKCS15_PRKEY_ACCESS_ALWAYSSENSITIVE | SC_PKCS15_PRKEY_ACCESS_NEVEREXTRACTABLE | SC_PKCS15_PRKEY_ACCESS_LOCAL;
++			sc_path_set(&prkey_info.path, SC_PATH_TYPE_PATH, key_path, sizeof(key_path), 0, 0);
++			strlcpy(prkey_obj.label, certs[i].label[0] ? certs[i].label : "Private key", sizeof(prkey_obj.label));
++			prkey_obj.flags = SC_PKCS15_CO_FLAG_PRIVATE;
++			sc_pkcs15_format_id("01", &prkey_obj.auth_id);
++			r = sc_pkcs15emu_add_rsa_prkey(p15card, &prkey_obj, &prkey_info);
++			if (r < 0)
++				goto cleanup;
++			break;
++		}
++	}
++	(void)cert_fid;
++	r = SC_SUCCESS;
++	goto cleanup;
++
++fail_wrong:
++	r = SC_ERROR_WRONG_CARD;
++cleanup:
++	sc_file_free(df);
++	free(buf);
++	for (i = 0; i < FT_MAX_OBJECTS; i++) {
++		free(certs[i].der);
++		free(keys[i].modulus);
++		free(pkeys[i].modulus);
++	}
++	LOG_FUNC_RETURN(ctx, r);
++}
++
++int
++sc_pkcs15emu_feitian_init_ex(sc_pkcs15_card_t *p15card, struct sc_aid *aid)
++{
++	(void)aid;
++	return sc_pkcs15emu_feitian_init(p15card);
++}
