@@ -1,5 +1,5 @@
 {
-  "meaning": "Windows PKCS#11 middleware search names from the legacy catalog, observed vendor packages and explicitly qualified integration references. A catalog entry does not establish issuer approval, hardware signing or macOS/Linux support.",
+  "meaning": "Windows PKCS#11 middleware search names from the legacy catalog, observed vendor packages and explicitly qualified integration references. macos_linux_module_paths lists fixed install locations (vendor apps and the OpenSC installer, which names its module opensc-pkcs11.so). A catalog entry does not establish issuer approval, hardware signing or macOS/Linux support.",
   "windows_module_names": [
     "vdctdcsp11.dll",
     "vnpt-ca_csp11.dll",
@@ -78,7 +78,8 @@
     "wdpkcs.dll"
   ],
   "macos_linux_module_paths": [
-    "/Applications/VNPT-CA Token Manager.app/Contents/Resources/libvnptca_p11_v8.dylib"
+    "/Applications/VNPT-CA Token Manager.app/Contents/Resources/libvnptca_p11_v8.dylib",
+    "/Library/OpenSC/lib/opensc-pkcs11.so"
   ],
   "observed_vendor_package_references": [
     {

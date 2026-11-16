@@ -288,4 +288,52 @@ mod tests {
         fs::remove_file(dependency).unwrap();
         fs::remove_dir(directory).unwrap();
     }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn bundled_opensc_directory_exposes_only_the_pkcs11_entry_module() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let app =
+            std::env::temp_dir().join(format!("macsigner-opensc-{}-{unique}", std::process::id()));
+        let contents = app.join("MacSigner.app").join("Contents");
+        let opensc = contents.join("Resources").join("pkcs11").join("opensc");
+        fs::create_dir_all(&opensc).unwrap();
+        fs::create_dir_all(contents.join("MacOS")).unwrap();
+        let module = opensc.join("opensc-pkcs11.so");
+        fs::write(&module, b"fixture\0C_GetFunctionList\0").unwrap();
+        // The module's own dependency and OpenSC's extra modules must not be probed as drivers.
+        fs::write(
+            opensc.join("libopensc.13.dylib"),
+            b"C_GetFunctionList is not exported",
+        )
+        .unwrap();
+        fs::write(
+            opensc.join("libopensc.so.13"),
+            b"fixture\0C_GetFunctionList\0",
+        )
+        .unwrap();
+        fs::write(
+            opensc.join("pkcs11-spy.so"),
+            b"fixture\0C_GetFunctionList\0",
+        )
+        .unwrap();
+        fs::write(
+            opensc.join("onepin-opensc-pkcs11.so"),
+            b"fixture\0C_GetFunctionList\0",
+        )
+        .unwrap();
+        let mut found = BTreeSet::new();
+        for root in portable_roots(&contents.join("MacOS").join("MacSigner")) {
+            visit(&root, 4, true, &mut found);
+        }
+        assert_eq!(found.iter().collect::<Vec<_>>(), vec![&module]);
+        // A system scan (no symbol check) relies on the name rules.
+        let mut by_name = BTreeSet::new();
+        visit(&opensc, 1, false, &mut by_name);
+        assert_eq!(by_name.into_iter().collect::<Vec<_>>(), vec![module]);
+        fs::remove_dir_all(app).unwrap();
+    }
 }
