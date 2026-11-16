@@ -55,6 +55,7 @@ let settings: Settings = {
   esign: { enabled: false, port: 8768, fallback_port: 8769, origins: ["https://thuedientu.gdt.gov.vn"] },
   ctsign: { enabled: true, port: 32101 },
   vnpt: { enabled: false, port: 4433 },
+  token_session_minutes: 30,
 };
 
 let preferences: Preferences = {

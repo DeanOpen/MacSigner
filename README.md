@@ -172,7 +172,7 @@ MacSigner làm việc với USB token qua chuẩn PKCS#11, là chuẩn mà các 
 
 - **Tự dò tìm:** mỗi bộ kết nối được thử trong một tiến trình riêng có giới hạn thời gian, nên một bộ kết nối lỗi không làm treo hay sập ứng dụng.
 - **Không có ô nhập đường dẫn driver:** mọi thứ được tìm tự động.
-- **Không lưu PIN:** PIN chỉ dùng cho lần ký đó, không được ghi lại ở bất kỳ đâu.
+- **Không lưu PIN:** PIN không bao giờ được ghi xuống đĩa. Sau khi bạn nhập PIN, token được mở khóa trong bộ nhớ của MacSigner và tự khóa lại khi không dùng quá thời gian đã chọn (xem [Bảo mật và quyền riêng tư](#bảo-mật-và-quyền-riêng-tư)).
 
 ### Tình hình hỗ trợ Mac của các nhà cung cấp
 
@@ -228,7 +228,9 @@ Ký từ trang thuế điện tử chỉ có trong ứng dụng cài từ bộ c
 ## Bảo mật và quyền riêng tư
 
 - Tài liệu được xử lý hoàn toàn trên máy, không tải lên bất kỳ máy chủ nào.
-- Không lưu PIN, mật khẩu hay khóa bí mật.
+- Không lưu PIN, mật khẩu hay khóa bí mật: PIN không bao giờ được ghi xuống đĩa.
+- Token đã mở khóa chỉ giữ mở trong bộ nhớ trong thời gian không dùng bạn chọn (**Cài đặt → Thông tin ký → Phiên token**: 5, 15, 30 hoặc 60 phút, mặc định 30 phút). Hết thời gian đó MacSigner đăng xuất token và lần ký sau hỏi lại PIN. Chọn **Không bao giờ** để giữ token mở khóa đến khi thoát ứng dụng.
+- Nếu chương trình khác dùng token làm mất phiên đăng nhập, MacSigner tự nhận ra, khóa lại và hỏi lại PIN.
 - Dịch vụ cho trình duyệt chỉ mở trong phạm vi máy, có kiểm tra nguồn gọi.
 - Lịch sử chỉ ghi thời điểm, thao tác và kết quả; không ghi nội dung tài liệu, hash hay PIN.
 

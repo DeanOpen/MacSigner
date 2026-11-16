@@ -121,6 +121,7 @@ export function BrowserSignDialog() {
             </dl>
           )
         )}
+        {prompt.notice && <p className="rounded-lg bg-warning-soft px-3 py-2 text-[13px] text-warning">{prompt.notice}</p>}
         {needsPin && <SecretInput label="Mã PIN token" value={pin} onChange={setPin} showLabel="Hiện mã PIN" hideLabel="Ẩn mã PIN" autoFocus />}
         <p className="text-xs text-muted">
           Chỉ bấm Ký khi bạn vừa thao tác ký trên trang thuế. Chữ ký số có giá trị pháp lý như chữ ký tay.

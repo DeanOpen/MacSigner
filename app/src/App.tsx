@@ -13,6 +13,7 @@ import { SignView } from "./components/views/SignView";
 import { TestsView } from "./components/views/TestsView";
 import { VerifyView } from "./components/views/VerifyView";
 import { api, isTauri } from "./ipc/api";
+import { useTokenSessionSync } from "./lib/tokenSession";
 import { useUsbWatcher } from "./lib/usb";
 import { resolvedTheme, useApp } from "./stores/app";
 
@@ -68,6 +69,7 @@ export default function App() {
   useThemeClass();
   useFileInputs();
   useUsbWatcher();
+  useTokenSessionSync();
   const route = useApp((s) => s.route);
   const rail = useRail();
   const View = views[route];
