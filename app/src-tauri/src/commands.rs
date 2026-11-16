@@ -79,7 +79,7 @@ pub struct CertDto {
     valid_now: bool,
     /// "store" | "file" | "token-session" | "token"
     source: String,
-    needs_pin: bool,
+    pub(crate) needs_pin: bool,
 }
 
 #[derive(Serialize)]
@@ -549,6 +549,12 @@ pub fn save_settings(state: State<'_, AppState>, settings: Settings) -> CmdResul
     settings.save(&state.settings_path)?;
     // Applies at once, no restart: a shorter limit locks idle tokens on the next check.
     state.signing.set_token_idle_limit(settings.token_idle_limit());
+    // vInvoice's confirmation mode applies to the running service at once.
+    if let Ok(vinvoice) = state.vinvoice.lock() {
+        vinvoice.set_confirm_mode(macsigner::vinvoice::ticket::ConfirmMode::from_setting(
+            &settings.vinvoice.confirm_mode,
+        ));
+    }
     *state.settings.lock().map_err(err)? = settings;
     Ok(())
 }
@@ -569,6 +575,7 @@ pub struct ServicesDto {
     esign: ServiceDto,
     ctsign: ServiceDto,
     vnpt: ServiceDto,
+    vinvoice: ServiceDto,
     api_signing: bool,
 }
 
@@ -609,6 +616,7 @@ fn services(state: &AppState) -> CmdResult<ServicesDto> {
             address: None,
             error: None,
         },
+        vinvoice: service_dto(state.vinvoice.lock().map_err(err)?.status()),
         api_signing: state.signing.api_signing_enabled.load(Ordering::SeqCst),
     })
 }
@@ -634,6 +642,10 @@ pub fn set_service(
             state.ctsign.lock().map_err(err)?.start(&settings.ctsign)?;
         }
         ("ctsign", false) => state.ctsign.lock().map_err(err)?.stop(),
+        ("vinvoice", true) => {
+            state.vinvoice.lock().map_err(err)?.start(&settings.vinvoice)?;
+        }
+        ("vinvoice", false) => state.vinvoice.lock().map_err(err)?.stop(),
         ("vnpt", true) => macsigner::vnpt::ensure_available()?,
         ("vnpt", false) => {}
         _ => return Err(format!("Dịch vụ không hợp lệ: {name}")),

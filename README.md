@@ -211,7 +211,7 @@ Với bản di động (portable), có thể đặt thư viện PKCS#11 mà nhà
 
 ## Kết nối với cổng điện tử
 
-Cổng thuế điện tử và nhiều trang hóa đơn điện tử không tự ký được: chúng gọi tới một chương trình ký chạy sẵn trên máy người dùng, và chương trình đó trước nay chỉ có cho Windows. MacSigner đóng vai trò chương trình ký đó trên Mac, qua hai dịch vụ bật hoặc tắt trong mục **Dịch vụ**:
+Cổng thuế điện tử và nhiều trang hóa đơn điện tử không tự ký được: chúng gọi tới một chương trình ký chạy sẵn trên máy người dùng, và chương trình đó trước nay chỉ có cho Windows. MacSigner đóng vai trò chương trình ký đó trên Mac, qua các dịch vụ bật hoặc tắt trong mục **Dịch vụ** (ESIGN, CTSIGN và vInvoice thử nghiệm, xem bên dưới):
 
 | Dịch vụ | Địa chỉ mặc định | Dùng cho | Trạng thái |
 |---|---|---|---|
@@ -224,6 +224,18 @@ Ký từ trang thuế điện tử chỉ có trong ứng dụng cài từ bộ c
 
 > [!NOTE]
 > Nếu máy đã có một chương trình khác tương thích CTSigningHub đang chạy, chương trình đó sẽ giữ cổng 32001. Khi đó hãy đổi cổng CTSIGN trong **Dịch vụ**.
+
+### vInvoice (thử nghiệm) cho trang hóa đơn điện tử Viettel
+
+Trang `https://vinvoice.viettel.vn` ký hóa đơn bằng USB token qua một công cụ Java chỉ chạy trên Windows (`SInvoice.jar`). Dịch vụ **vInvoice** là bản cài đặt độc lập, tương tác được với trang đó trên Mac; MacSigner không liên kết với Viettel hay đơn vị vận hành trang hóa đơn (xem [DISCLAIMER.md](DISCLAIMER.md)).
+
+- **Trạng thái: thử nghiệm.** Giao thức được dựng lại từ mã nguồn phía trang web và chưa chạy thử với trang thật cùng token thật. Mặc định tắt; bật trong **Dịch vụ**.
+- **Địa chỉ:** `ws://127.0.0.1:8007` (cổng trang dùng khi ký hóa đơn). Có thể bật thêm cổng `8004` trong **Dịch vụ**. Chỉ nhận yêu cầu từ origin `https://vinvoice.viettel.vn`.
+- **Hỗ trợ:** lấy chứng thư (`getCert`), ký dữ liệu SHA-1 với RSA (`sign`) và ký, phát hành hóa đơn (`signInvoices`: MacSigner gọi máy chủ hóa đơn bằng HTTPS với kiểm tra chứng chỉ TLS đầy đủ).
+- **Cần bạn xác nhận và nhập PIN** trong hộp thoại của ứng dụng, có hiện trang yêu cầu và số hóa đơn. Địa chỉ máy chủ hóa đơn do trang gửi phải thuộc đúng tên miền của trang đó, nếu không MacSigner từ chối trước khi gửi bất cứ thông tin đăng nhập nào. Mã đăng nhập hóa đơn, hash và nội dung hóa đơn không được ghi vào lịch sử.
+- **Xác nhận khi ký** (mục **Dịch vụ**, áp dụng ngay): *Một lần* (mặc định) là xác nhận lúc chọn chứng thư cũng cho phép đúng một lần ký ngay sau đó, trong 2 phút, cho đúng chứng thư và đúng trang đó; hết hạn, dùng rồi, đổi chứng thư/trang hoặc khởi động lại ứng dụng thì hỏi lại, và vẫn cần PIN nếu token chưa mở khóa. *Hai lần* hỏi ở cả bước chọn chứng thư và bước ký.
+- **Thông báo kết quả:** sau mỗi lần ký, MacSigner báo thành công (ví dụ "Đã ký xong 3 hóa đơn") hoặc lý do thất bại ngắn bằng thông báo của macOS và một thông báo nhỏ trong ứng dụng. Thông báo chỉ có số lượng và lý do chung, không có PIN, tên chứng thư hay nội dung hóa đơn. Lần đầu, macOS có thể hỏi quyền hiện thông báo. Chế độ dòng lệnh không có thông báo.
+- **Chưa có:** kiểm tra thu hồi chứng thư (OCSP tới `ocsp.viettel-ca.vn` như công cụ gốc; mới kiểm tra ngày hiệu lực) và đăng ký chứng thư lên tài khoản (`insertCert`: trang nhận thông báo không hỗ trợ, hãy tải chứng thư lên bằng tay). Chế độ dòng lệnh (`macsigner serve --vinvoice`) mở cổng nhưng từ chối mọi yêu cầu ký.
 
 ## Bảo mật và quyền riêng tư
 
@@ -323,7 +335,7 @@ Bản dòng lệnh không có trong bản phát hành; build từ mã nguồn b�
 
 ```bash
 macsigner selftest                   # tự kiểm tra hai mô-đun ESIGN và CTSIGN
-macsigner serve --esign --ctsign     # chạy dịch vụ ESIGN và CTSIGN
+macsigner serve --esign --ctsign     # chạy dịch vụ ESIGN và CTSIGN (thêm --vinvoice cho vInvoice)
 macsigner esign cert-list            # liệt kê token và chứng thư tìm được
 macsigner esign sign-base64 sha256 SGVsbG8=
 macsigner ctsign --headless

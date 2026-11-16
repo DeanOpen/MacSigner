@@ -1,5 +1,5 @@
 // Activity history: PDF signing and every call to the ESIGN (WebSocket) and
-// CTSIGN (HTTP) services. Entries describe what happened, who asked and the
+// CTSIGN (HTTP) services, and to vInvoice (WebSocket). Entries describe what happened, who asked and the
 // outcome; payloads, hashes, PINs and certificate material are never recorded.
 use serde::{Deserialize, Serialize};
 use std::{
@@ -22,6 +22,8 @@ pub enum Channel {
     Esign,
     /// CTSigningHub-compatible HTTP API.
     Ctsign,
+    /// vInvoice WebSocket helper (Viettel e-invoice website).
+    Vinvoice,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

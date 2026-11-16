@@ -49,7 +49,15 @@ pub struct KeyRequest {
     pub count: usize,
     /// PIN_CODE from the request, when non-empty.
     pub pin: Option<Zeroizing<String>>,
+    /// The user already approved this request (vInvoice approval ticket from
+    /// a getCert they confirmed). A backend may then skip its confirmation
+    /// prompt, but only when no PIN is needed; it must still ask for a PIN.
+    pub pre_approved: bool,
+    /// Tell the user their choice also covers the next signing (vInvoice
+    /// getCert in the "once" confirmation mode).
+    pub covers_next: bool,
     constraints: Value,
+    sha1: bool,
 }
 
 impl KeyRequest {
@@ -58,6 +66,7 @@ impl KeyRequest {
         let checked = |field: &str| text(field).eq_ignore_ascii_case("true");
         let code = text("CODE").to_ascii_uppercase();
         Self {
+            sha1: code == "CER_001",
             count: if code == "ONLINE_SUBMIT_SIGNING_001" {
                 text("BASE64_VALUE").split(',').count()
             } else {
@@ -76,6 +85,8 @@ impl KeyRequest {
                 Vec::new()
             },
             tin: checked("CHECK_TIN").then(|| text("TIN_VALID").to_owned()),
+            pre_approved: false,
+            covers_next: false,
             pin: Some(text("PIN_CODE"))
                 .filter(|p| !p.is_empty())
                 .map(|p| Zeroizing::new(p.to_owned())),
@@ -88,6 +99,37 @@ impl KeyRequest {
         }
     }
 
+    /// A request from another service that reuses the app's approval prompt
+    /// (vInvoice). `code` names the action in the prompt; `serials` are the
+    /// accepted certificate serials in decimal (empty accepts any); `sha1` says
+    /// the prompt should state that SHA-1 is used.
+    pub fn for_service(
+        code: &str,
+        origin: &str,
+        serials: Vec<String>,
+        count: usize,
+        sha1: bool,
+    ) -> Self {
+        let check = !serials.is_empty();
+        Self {
+            code: code.to_ascii_uppercase(),
+            origin: origin.to_owned(),
+            constraints: json!({
+                "CHECK_CERT_SERIAL": if check { "true" } else { "false" },
+                "SERIAL_NUMBER": serials.join(","),
+                "CHECK_TIN": "false",
+                "TIN_VALID": "",
+            }),
+            serials,
+            tin: None,
+            count,
+            pin: None,
+            pre_approved: false,
+            covers_next: false,
+            sha1,
+        }
+    }
+
     /// Whether the certificate is currently valid and matches the request's
     /// serial and tax ID checks: the certificates to offer the user.
     pub fn accepts(&self, cert_der: &[u8]) -> bool {
@@ -96,9 +138,35 @@ impl KeyRequest {
 
     /// True when signing will use SHA-1 (CER_001), so the prompt can say so.
     pub fn uses_sha1(&self) -> bool {
-        self.code == "CER_001"
+        self.sha1
     }
 }
+
+/// Why a backend did not sign, for callers that must tell these apart (vInvoice
+/// maps them to different reply codes). The text is what the app reports.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refusal {
+    /// No certificate on the token or store matches the request.
+    NoCertificate,
+    /// The user declined the prompt.
+    Declined,
+    /// The user did not answer in time.
+    TimedOut,
+}
+
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Refusal::NoCertificate => {
+                "Không có chứng thư còn hiệu lực khớp yêu cầu (serial/MST); hãy cắm token rồi thử lại"
+            }
+            Refusal::Declined => "Người dùng đã từ chối yêu cầu ký",
+            Refusal::TimedOut => "Hết thời gian chờ người dùng xác nhận trong MacSigner",
+        })
+    }
+}
+
+impl Error for Refusal {}
 
 /// A private key and its certificate.
 pub trait Key {
@@ -122,8 +190,11 @@ impl Key for crate::ctsign::signing::Identity {
 /// An implementation must ask the user to approve every request (choosing among
 /// the certificates `KeyRequest::accepts`, and entering the PIN when the key
 /// needs one), must not keep the PIN after the call, and returns an error when
-/// the user declines. The reply sent to the browser is built only from what
-/// `sign` produced; returning `Ok` without calling it is reported as a failure.
+/// the user declines. The only exception is a request with `pre_approved` set
+/// (vInvoice, after the user confirmed its getCert): the prompt may be skipped
+/// when the certificate needs no PIN, never when it does. The reply sent to the
+/// browser is built only from what `sign` produced; returning `Ok` without
+/// calling it is reported as a failure.
 pub trait Backend: Send + Sync {
     fn with_key(
         &self,

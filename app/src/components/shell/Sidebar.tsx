@@ -92,6 +92,7 @@ export function Sidebar({ rail }: { rail: boolean }) {
           <ServiceLine service="esign" state={services.data?.esign} rail={rail} />
           <ServiceLine service="ctsign" state={services.data?.ctsign} rail={rail} />
           <ServiceLine service="vnpt" state={services.data?.vnpt} rail={rail} />
+          <ServiceLine service="vinvoice" state={services.data?.vinvoice} rail={rail} />
         </button>
         <NavLink item={settingsNav} rail={rail} />
       </div>

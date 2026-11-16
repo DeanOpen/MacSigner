@@ -15,6 +15,7 @@ import { VerifyView } from "./components/views/VerifyView";
 import { api, isTauri } from "./ipc/api";
 import { useTokenSessionSync } from "./lib/tokenSession";
 import { useUsbWatcher } from "./lib/usb";
+import { useVinvoiceResults } from "./lib/vinvoiceResult";
 import { resolvedTheme, useApp } from "./stores/app";
 
 function useThemeClass() {
@@ -70,6 +71,7 @@ export default function App() {
   useFileInputs();
   useUsbWatcher();
   useTokenSessionSync();
+  useVinvoiceResults();
   const route = useApp((s) => s.route);
   const rail = useRail();
   const View = views[route];

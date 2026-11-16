@@ -2,14 +2,20 @@ import { Button, Label, NumberField } from "@heroui/react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Power, RefreshCcw, ShieldCheck } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
-import { api, type ServiceName, type ServiceState, type Settings } from "../../ipc/api";
+import { api, type ConfirmMode, type ServiceName, type ServiceState, type Settings } from "../../ipc/api";
 import { keys, useSaveSettings, useServiceMutation, useServices, useSettings } from "../../queries";
 import { Page } from "../Page";
 import { ServiceLogo, serviceBrands } from "../ServiceBrand";
 import { toast } from "../Toasts";
+import { SelectField } from "../ui/Fields";
 import { Panel, SettingRow } from "../ui/Section";
 import { StatusChip } from "../ui/StatusChip";
 import { Toggle } from "../ui/Toggle";
+
+const confirmModes: { value: ConfirmMode; label: string }[] = [
+  { value: "once", label: "Một lần (mặc định)" },
+  { value: "twice", label: "Hai lần (an toàn nhất)" },
+];
 
 function status(s?: ServiceState) {
   if (s?.available === false) return <StatusChip tone="neutral">Chưa sẵn sàng</StatusChip>;
@@ -147,6 +153,49 @@ export function ServicesView() {
                 onChange={(v) => api.setApiSigning(v).then((d) => qc.setQueryData(keys.services, d))}
               />
             </SettingRow>
+          </Service>
+          <Service
+            id="vinvoice"
+            title={`${serviceBrands.vinvoice.name} · ${serviceBrands.vinvoice.version}`}
+            desc="WebSocket cho trang hóa đơn điện tử (thay công cụ ký SInvoice trên Windows). Cổng 8007 là cổng trang dùng khi ký hóa đơn."
+            state={services.data?.vinvoice}
+            port={s.vinvoice.port}
+            autostart={s.vinvoice.enabled}
+            busy={toggle.isPending || save.isPending}
+            onToggle={(v) => setRunning("vinvoice", v)}
+            onPort={(port) => update({ ...s, vinvoice: { ...s.vinvoice, port } })}
+            onAutostart={(enabled) => update({ ...s, vinvoice: { ...s.vinvoice, enabled } })}
+          >
+            <SettingRow icon={Power} title="Mở thêm cổng 8004" description="Một số trang thử cổng 8004 trước. Chỉ bật khi cần; để tắt thì trang dùng cổng 8007.">
+              <Toggle
+                label="Mở thêm cổng 8004"
+                isSelected={s.vinvoice.port_8004}
+                isDisabled={save.isPending}
+                onChange={(port_8004) => update({ ...s, vinvoice: { ...s.vinvoice, port_8004 } })}
+              />
+            </SettingRow>
+            <SettingRow
+              icon={ShieldCheck}
+              title="Xác nhận khi ký"
+              description="Một lần: xác nhận lúc chọn chứng thư cũng cho phép lần ký ngay sau đó (trong 2 phút, đúng chứng thư và trang đó). Hai lần: hỏi ở cả hai bước. Áp dụng ngay."
+            >
+              <SelectField
+                label="Xác nhận khi ký"
+                hideLabel
+                className="w-56"
+                value={s.vinvoice.confirm_mode}
+                onChange={(confirm_mode) => update({ ...s, vinvoice: { ...s.vinvoice, confirm_mode } })}
+                options={confirmModes}
+              />
+            </SettingRow>
+            <div className="space-y-2 px-4 py-4 text-[13px] text-muted">
+              <p>
+                Chỉ nhận yêu cầu từ <span className="font-mono">{s.vinvoice.origins.join(", ")}</span>. MacSigner hiện hộp thoại để bạn xác nhận và nhập mã PIN (ở chế độ "Một lần", xác nhận khi chọn chứng thư dùng cho cả lần ký ngay sau đó; vẫn cần PIN nếu token chưa mở khóa), rồi báo kết quả ký bằng thông báo; địa chỉ máy chủ hóa đơn do trang gửi phải thuộc đúng tên miền trên.
+              </p>
+              <p>
+                Thử nghiệm: chưa kiểm tra với trang thật và token thật. Chưa kiểm tra thu hồi chứng thư (OCSP) như công cụ gốc; chưa hỗ trợ đăng ký chứng thư (insertCert). Không liên kết với đơn vị vận hành trang hóa đơn.
+              </p>
+            </div>
           </Service>
           <Service
             id="vnpt"

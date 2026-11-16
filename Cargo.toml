@@ -26,6 +26,8 @@ tokio = { version = "1", features = ["rt-multi-thread", "net", "signal", "sync",
 ttf-parser = "0.25"
 tower-http = { version = "0.6", features = ["cors", "limit"] }
 tungstenite = "0.30"
+# vInvoice gateway client: blocking, rustls, certificate verification via the OS trust store.
+ureq = { version = "3", default-features = false, features = ["rustls", "platform-verifier"] }
 x509-parser = "0.18.1"
 zeroize = "1"
 

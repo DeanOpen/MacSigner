@@ -48,6 +48,7 @@ let services: Services = {
   esign: { available: true, unavailableReason: null, running: false, address: null, error: null },
   ctsign: { available: true, unavailableReason: null, running: true, address: "127.0.0.1:32101", error: null },
   vnpt: { available: false, unavailableReason: "VNPT chưa có máy chủ WSS và backend ký; chế độ xem trước không mở cổng thật.", running: false, address: null, error: null },
+  vinvoice: { available: true, unavailableReason: null, running: false, address: null, error: null },
   apiSigning: false,
 };
 
@@ -56,6 +57,7 @@ let settings: Settings = {
   ctsign: { enabled: true, port: 32101 },
   vnpt: { enabled: false, port: 4433 },
   token_session_minutes: 30,
+  vinvoice: { enabled: false, port: 8007, port_8004: false, origins: ["https://vinvoice.viettel.vn"], confirm_mode: "once" },
 };
 
 let preferences: Preferences = {
