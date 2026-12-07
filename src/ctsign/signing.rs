@@ -173,21 +173,92 @@ impl Identity {
         Ok(signature)
     }
 }
+/// What the desktop app needs in order to approve one portal signature.
+#[derive(Clone, Debug)]
+pub struct SignApproval {
+    pub origin: String,
+    pub action: String,
+    pub serial: String,
+}
+
+pub type CertificateSource = Arc<dyn Fn() -> Vec<Vec<u8>> + Send + Sync>;
+pub type SignGate = Arc<dyn Fn(&SignApproval) -> std::result::Result<(), String> + Send + Sync>;
+
 #[derive(Clone, Default)]
 pub struct SigningState {
     pub identities: Arc<Mutex<Vec<Identity>>>,
     pub api_signing_enabled: Arc<AtomicBool>,
+    /// Token certificates listed by GetCert before a PIN is entered.
+    catalog: Arc<Mutex<Option<CertificateSource>>>,
+    /// Asks the user to approve a portal signature and opens the token.
+    gate: Arc<Mutex<Option<SignGate>>>,
 }
 
 impl SigningState {
+    pub fn set_certificate_source(&self, source: CertificateSource) {
+        if let Ok(mut catalog) = self.catalog.lock() {
+            *catalog = Some(source);
+        }
+    }
+
+    pub fn set_sign_gate(&self, gate: SignGate) {
+        if let Ok(mut slot) = self.gate.lock() {
+            *slot = Some(gate);
+        }
+    }
+
+    pub fn has_sign_gate(&self) -> bool {
+        self.gate.lock().ok().is_some_and(|gate| gate.is_some())
+    }
+
+    /// `Ok(true)` when a gate approved the call. `Ok(false)` when no gate is
+    /// installed. The error is the user's refusal or a token failure.
+    pub fn approve_sign(&self, approval: &SignApproval) -> Result<bool, String> {
+        let gate = self.gate.lock().map_err(|error| error.to_string())?.clone();
+        match gate {
+            Some(gate) => gate(approval).map(|()| true),
+            None => Ok(false),
+        }
+    }
+
+    pub fn contains_serial(&self, serial: &str) -> bool {
+        self.with_identity(serial, |_| Ok(()))
+            .ok()
+            .flatten()
+            .is_some()
+    }
+
     pub fn certificates(&self) -> Result<Vec<CertificateInfo>> {
-        Ok(self
+        let identities = self
             .identities
             .lock()
-            .map_err(|_| anyhow::anyhow!("Signer lock poisoned"))?
+            .map_err(|_| anyhow::anyhow!("Signer lock poisoned"))?;
+        let mut seen: Vec<Vec<u8>> = identities
             .iter()
-            .map(|i| i.info.clone())
-            .collect())
+            .map(|identity| identity.der().to_vec())
+            .collect();
+        let mut infos: Vec<_> = identities
+            .iter()
+            .map(|identity| identity.info.clone())
+            .collect();
+        drop(identities);
+        let catalog = self
+            .catalog
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Signer lock poisoned"))?
+            .clone();
+        if let Some(catalog) = catalog {
+            for der in catalog() {
+                if seen.iter().any(|existing| existing == &der) {
+                    continue;
+                }
+                if let Ok(info) = certificate::describe(&der) {
+                    seen.push(der);
+                    infos.push(info);
+                }
+            }
+        }
+        Ok(infos)
     }
 
     pub fn add(&self, additions: Vec<Identity>) -> Result<usize> {
@@ -387,6 +458,79 @@ impl SigningState {
         };
         run().unwrap_or_else(|e| Response::error(500, format!("Lỗi không xác định:{e}")))
     }
+
+    /// `HubClient/signxml`. The certificate must already be loaded (the desktop
+    /// gate opens the token after the user confirms and types the PIN).
+    pub fn sign_xml(&self, request: crate::ctsign::model::SignXmlRequest) -> Response<String> {
+        let run = || -> Result<Response<String>> {
+            if request.serinumber.trim().is_empty() {
+                return Ok(Response::error(400, "Yêu cầu không hợp lệ"));
+            }
+            let xml = xml_bytes(&request)?;
+            let tag_sign = request
+                .data_bv
+                .first()
+                .map(String::as_str)
+                .unwrap_or("")
+                .to_owned();
+            let (node_signature, tag_signer) = split_cks(&request.cks)?;
+            let found = self.with_identity(&request.serinumber, |identity| {
+                let signed = crate::ctsign::xmlsig::sign_tt78(
+                    crate::ctsign::xmlsig::SignXmlParts {
+                        xml: &xml,
+                        tag_sign: &tag_sign,
+                        node_signature: &node_signature,
+                        tag_signer: &tag_signer,
+                        cert_der: identity.der(),
+                    },
+                    |bytes| identity.sign(bytes, Algorithm::Sha256Rsa),
+                )?;
+                Ok(STANDARD.encode(signed.as_bytes()))
+            })?;
+            Ok(match found {
+                Some(signed) => Response::success(signed, "Ký xml thành công"),
+                None => Response::error(
+                    301,
+                    format!(
+                        "Không tìm thấy chứng thư số với serinumber:{}",
+                        request.serinumber
+                    ),
+                ),
+            })
+        };
+        run().unwrap_or_else(|e| Response::error(500, format!("Lỗi không xác định:{e}")))
+    }
+}
+
+fn xml_bytes(request: &crate::ctsign::model::SignXmlRequest) -> Result<String> {
+    if let Some(path) = request
+        .file_path
+        .as_deref()
+        .filter(|path| !path.trim().is_empty())
+    {
+        return std::fs::read_to_string(path).with_context(|| format!("Không đọc được {path}"));
+    }
+    let raw = request.data_file.as_deref().unwrap_or("").trim();
+    if raw.is_empty() {
+        bail!("Không có dữ liệu XML cần ký");
+    }
+    let bytes = STANDARD
+        .decode(raw)
+        .or_else(|_| base64::engine::general_purpose::STANDARD_NO_PAD.decode(raw))
+        .context("dataFile không phải base64")?;
+    String::from_utf8(bytes).context("XML không phải UTF-8")
+}
+
+fn split_cks(cks: &str) -> Result<(String, String)> {
+    let Some((node, signer)) = cks.split_once('/') else {
+        bail!("cks phải có dạng nút-chữ-ký/người-ký");
+    };
+    let node = node.trim();
+    let signer = signer.trim();
+    if signer.is_empty() {
+        bail!("cks phải có dạng nút-chữ-ký/người-ký");
+    }
+    Ok((node.to_owned(), signer.to_owned()))
 }
 
 pub fn load_pkcs12(path: &Path, password: &str) -> Result<Vec<Identity>> {

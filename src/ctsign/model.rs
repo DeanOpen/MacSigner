@@ -93,3 +93,19 @@ pub struct PdfSignatureInfo {
     pub w: i32,
     pub h: i32,
 }
+
+/// Body of `HubClient/signxml` (CTSigningHub 1.2). `dataBV[0]` is the element
+/// to sign. `cks` is `container/signer`, where the signature is inserted.
+#[derive(Debug, Clone, Deserialize)]
+pub struct SignXmlRequest {
+    #[serde(default)]
+    pub serinumber: String,
+    #[serde(default, rename = "dataFile")]
+    pub data_file: Option<String>,
+    #[serde(default, rename = "filePath")]
+    pub file_path: Option<String>,
+    #[serde(default, rename = "dataBV")]
+    pub data_bv: Vec<String>,
+    #[serde(default)]
+    pub cks: String,
+}

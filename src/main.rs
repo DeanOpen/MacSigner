@@ -40,7 +40,11 @@ fn serve(args: &[String]) -> Result<(), String> {
         ));
     }
     let mut esign = EsignService::default();
-    let mut ctsign = CtsignService::new(SigningState::default()).map_err(|e| e.to_string())?;
+    let signing = SigningState::default();
+    signing.set_certificate_source(std::sync::Arc::new(
+        macsigner::ctsign::discover::cached_certificate_ders,
+    ));
+    let mut ctsign = CtsignService::new(signing).map_err(|e| e.to_string())?;
     if esign_on {
         let address = esign.start(&settings.esign)?;
         eprintln!("ESIGN WebSocket: ws://{address}/plugin/sign");
@@ -97,7 +101,11 @@ fn ctsign_headless() -> Result<(), String> {
             .filter(|p| *p != 0)
             .ok_or("CTSIGN_PORT phải là số cổng từ 1 đến 65535")?;
     }
-    let mut service = CtsignService::new(SigningState::default()).map_err(|e| e.to_string())?;
+    let signing = SigningState::default();
+    signing.set_certificate_source(std::sync::Arc::new(
+        macsigner::ctsign::discover::cached_certificate_ders,
+    ));
+    let mut service = CtsignService::new(signing).map_err(|e| e.to_string())?;
     let address = service.start(&settings)?;
     eprintln!("CTSign development API: http://{address} (signing disabled)");
     tokio::runtime::Builder::new_current_thread()

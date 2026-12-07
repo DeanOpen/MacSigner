@@ -246,17 +246,11 @@ async fn certificate_wire_shape_and_unimplemented_operations_are_honest() {
         STANDARD.decode(cert["pemCert"].as_str().unwrap()).unwrap(),
         include_bytes!("fixtures/ctsign/certificate.der")
     );
-    for action in ["signxml", "signooxml"] {
-        let (_, response) = call(
-            state(),
-            "POST",
-            &format!("/api/HubClient/{action}"),
-            json!({}),
-        )
-        .await;
-        assert_eq!(response["status"], 501);
-        assert!(response["data"].is_null());
-    }
+    let (_, office) = call(state(), "POST", "/api/HubClient/signooxml", json!({})).await;
+    assert_eq!(office["status"], 501);
+    assert!(office["data"].is_null());
+    let (_, locked) = call(state(), "POST", "/hubclient/signxml", json!({})).await;
+    assert_eq!(locked["status"], 403);
     assert!(
         !STANDARD
             .decode(fixture()["signature"].as_str().unwrap())
@@ -283,6 +277,10 @@ async fn live_original_probe_headers_and_cors_match() {
         "application/json; charset=utf-8"
     );
     assert_eq!(probe.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN], "*");
+    assert_eq!(
+        probe.headers()["access-control-allow-private-network"],
+        "true"
+    );
 
     let missing = api::router(SigningState::default())
         .oneshot(
@@ -336,4 +334,65 @@ async fn signpdf_follows_original_contract() {
     let reports = macsigner::pdf::verify(&signed);
     assert_eq!(reports.len(), 2);
     assert!(reports.iter().all(|r| r.valid()));
+}
+
+#[tokio::test]
+async fn portal_getcert_lists_a_catalog_certificate_without_the_api_prefix() {
+    use macsigner::ctsign::signing::CertificateSource;
+    use std::sync::Arc;
+    let state = SigningState::default();
+    let source: CertificateSource =
+        Arc::new(|| vec![include_bytes!("fixtures/ctsign/certificate.der").to_vec()]);
+    state.set_certificate_source(source);
+    let (_, prefixed) = call(state.clone(), "POST", "/api/hubclient/GetCert", Value::Null).await;
+    let (_, bare) = call(state, "GET", "/hubclient/GetCert", Value::Null).await;
+    for response in [prefixed, bare] {
+        assert_eq!(response["status"], 200, "{response}");
+        assert_eq!(response["message"], "SUCCESS");
+        assert_eq!(response["data"][0]["valid"], false);
+        assert_eq!(
+            STANDARD
+                .decode(response["data"][0]["pemCert"].as_str().unwrap())
+                .unwrap(),
+            include_bytes!("fixtures/ctsign/certificate.der")
+        );
+        assert!(
+            !response["data"][0]["serinumber"]
+                .as_str()
+                .unwrap_or("")
+                .is_empty()
+        );
+    }
+}
+
+#[tokio::test]
+async fn signxml_returns_a_verifiable_tax_declaration_signature() {
+    let state = state();
+    let xml = "<HSoThueDTu xmlns=\"http://kekhai.gdt.gov.vn/TKhaiThue\"><HSoKhaiThue><TTinChung><MST>5400571945</MST></TTinChung></HSoKhaiThue></HSoThueDTu>";
+    let body = json!({
+        "serinumber": fixture()["serial"],
+        "dataFile": STANDARD.encode(xml.as_bytes()),
+        "dataBV": ["HSoKhaiThue"],
+        "cks": "HSoThueDTu/CKyDTu"
+    });
+    assert_eq!(
+        call(
+            state.clone(),
+            "POST",
+            "/api/HubClient/signxml",
+            body.clone()
+        )
+        .await
+        .1["status"],
+        403
+    );
+    state.api_signing_enabled.store(true, Ordering::SeqCst);
+    let (_, response) = call(state, "POST", "/api/hubclient/signxml", body).await;
+    assert_eq!(response["status"], 200, "{response}");
+    assert_eq!(response["message"], "Ký xml thành công");
+    let signed =
+        String::from_utf8(STANDARD.decode(response["data"].as_str().unwrap()).unwrap()).unwrap();
+    assert!(signed.contains("SignatureValue"));
+    assert!(signed.contains("HSoKhaiThue"));
+    assert!(signed.contains("CKyDTu"));
 }

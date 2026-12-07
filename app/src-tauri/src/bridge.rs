@@ -147,6 +147,57 @@ impl Backend for BrowserSigning {
     }
 }
 
+impl BrowserSigning {
+    /// CTSigningHub (`dichvucong.gdt.gov.vn`) already chose the certificate
+    /// serial. Ask for confirmation and the token PIN, then open that key.
+    /// The PIN is not logged or returned to the page.
+    pub fn approve_ctsign(&self, origin: &str, action: &str, serial: &str) -> Result<(), String> {
+        let app = self
+            .app
+            .get()
+            .ok_or("Ứng dụng MacSigner chưa sẵn sàng")?;
+        let _turn = self.turn.lock().map_err(|error| error.to_string())?;
+        let state = app.state::<AppState>();
+        let certificates = commands::browser_candidates(&state, |der| {
+            macsigner::ctsign::certificate::describe(der)
+                .ok()
+                .is_some_and(|info| commands::same_serial(&info.serinumber, serial))
+        });
+        if certificates.is_empty() {
+            return Err(format!(
+                "Không thấy chứng thư trên USB khớp serial {serial}. Hãy cắm token rồi thử lại"
+            ));
+        }
+        let answer = self
+            .ask(
+                app,
+                Prompt {
+                    id: self.next.fetch_add(1, Ordering::SeqCst) + 1,
+                    code: action.to_owned(),
+                    origin: origin.to_owned(),
+                    count: 1,
+                    sha1: false,
+                    serials: vec![serial.to_owned()],
+                    tin: None,
+                    pin_provided: false,
+                    certificates,
+                    timeout_secs: WAIT.as_secs(),
+                },
+            )
+            .map_err(|error| error.to_string())?;
+        let cert_id = answer
+            .cert_id
+            .ok_or("Người dùng đã từ chối yêu cầu ký")?;
+        if !commands::same_serial(&cert_id, serial) {
+            return Err("Chứng thư đã chọn không khớp serial trang yêu cầu".into());
+        }
+        let pin = answer.pin;
+        commands::ensure_loaded(&state, &cert_id, pin.as_ref().map(|value| value.as_str()))?;
+        drop(pin);
+        Ok(())
+    }
+}
+
 /// The prompt waiting for an answer, if any (the window may have missed the event).
 #[tauri::command]
 pub fn esign_pending(signing: State<'_, std::sync::Arc<BrowserSigning>>) -> Option<Prompt> {

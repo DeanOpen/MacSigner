@@ -1,7 +1,8 @@
 use crate::{
     activity::{Call, Channel},
     ctsign::{
-        model::{Response, SignHashRequest, SignPdfRequest},
+        model::{Response, SignHashRequest, SignPdfRequest, SignXmlRequest},
+        signing::SignApproval,
         signing::SigningState,
     },
 };
@@ -9,7 +10,7 @@ use axum::{
     Json, Router,
     body::{Body, Bytes},
     extract::{DefaultBodyLimit, Request, State},
-    http::{HeaderValue, Method, StatusCode, Uri, header},
+    http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri, header},
     middleware,
     response::{IntoResponse, Response as HttpResponse},
     routing::any,
@@ -46,13 +47,18 @@ pub fn router(state: SigningState) -> Router {
                         .headers_mut()
                         .remove(header::ACCESS_CONTROL_ALLOW_ORIGIN);
                 }
+                // Chrome Private Network Access: https pages calling 127.0.0.1.
+                response.headers_mut().insert(
+                    HeaderName::from_static("access-control-allow-private-network"),
+                    HeaderValue::from_static("true"),
+                );
                 response
             },
         ))
         .layer(middleware::from_fn(record_call))
 }
 
-const MAX_BODY: usize = 1024 * 1024;
+const MAX_BODY: usize = 8 * 1024 * 1024;
 
 /// Records each API call in the activity history: endpoint, origin, certificate
 /// serial and the API status. Hashes, PDF data and images are not kept.
@@ -73,7 +79,10 @@ async fn record_call(request: Request, next: middleware::Next) -> HttpResponse {
         .unwrap_or(path)
         .to_owned();
     let lower = action.to_ascii_lowercase();
-    let signing = lower == "hubclient/signhash" || lower == "hubclient/signpdf";
+    let signing = matches!(
+        lower.as_str(),
+        "hubclient/signhash" | "hubclient/signpdf" | "hubclient/signxml"
+    );
     let call = Call::start(
         Channel::Ctsign,
         format!("{} {action}", request.method()),
@@ -82,7 +91,7 @@ async fn record_call(request: Request, next: middleware::Next) -> HttpResponse {
     .signing(signing);
     let (parts, body) = request.into_parts();
     let Ok(body) = axum::body::to_bytes(body, MAX_BODY).await else {
-        call.finish(false, "413", "Yêu cầu vượt quá 1 MB");
+        call.finish(false, "413", "Yêu cầu vượt quá 8 MB");
         return StatusCode::PAYLOAD_TOO_LARGE.into_response();
     };
     let input: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
@@ -126,50 +135,113 @@ async fn record_call(request: Request, next: middleware::Next) -> HttpResponse {
     HttpResponse::from_parts(parts, Body::from(body))
 }
 
+fn route(path: &str) -> Option<(String, String)> {
+    let mut parts: Vec<String> = path
+        .trim_matches('/')
+        .split('/')
+        .filter(|part| !part.is_empty())
+        .map(str::to_ascii_lowercase)
+        .collect();
+    // The portal calls both `/api/hubclient/GetCert` and `/hubclient/GetCert`.
+    if parts.first().map(String::as_str) == Some("api") {
+        parts.remove(0);
+    }
+    // `/api/Info/GetInfoCert` and `/api/SignHash/Version/id` only. A longer
+    // path stays 404, matching the original route table.
+    if !(parts.len() == 2 || parts.len() == 3) {
+        return None;
+    }
+    Some((parts.remove(0), parts.remove(0)))
+}
+
+fn origin_of(headers: &HeaderMap) -> String {
+    headers
+        .get(header::ORIGIN)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("")
+        .to_owned()
+}
+
+/// Unattended signing stays behind the existing switch. With a desktop gate,
+/// the user confirms and the token PIN is taken in the app instead.
+fn allow_sign(
+    state: &SigningState,
+    origin: &str,
+    action: &str,
+    serial: &str,
+) -> Option<HttpResponse> {
+    // Probes with no certificate must not open the PIN dialog.
+    if serial.trim().is_empty() {
+        return if state.api_signing_enabled.load(Ordering::SeqCst) {
+            None
+        } else {
+            Some(forbidden())
+        };
+    }
+    let loaded = state.contains_serial(serial);
+    if state.api_signing_enabled.load(Ordering::SeqCst) && (loaded || !state.has_sign_gate()) {
+        return None;
+    }
+    if state.has_sign_gate() {
+        return match state.approve_sign(&SignApproval {
+            origin: origin.to_owned(),
+            action: action.to_owned(),
+            serial: serial.to_owned(),
+        }) {
+            Ok(true) => None,
+            Ok(false) => Some(forbidden()),
+            Err(error) => Some(Json(Response::<Value>::error(403, error)).into_response()),
+        };
+    }
+    Some(forbidden())
+}
+
+fn forbidden() -> HttpResponse {
+    Json(Response::<Value>::error(
+        403,
+        "Chưa cho phép ký qua API trong ứng dụng desktop",
+    ))
+    .into_response()
+}
+
 async fn dispatch(
     State(state): State<SigningState>,
     method: Method,
     uri: Uri,
+    headers: HeaderMap,
     body: Bytes,
 ) -> HttpResponse {
     if method != Method::GET && method != Method::POST {
         return StatusCode::METHOD_NOT_ALLOWED.into_response();
     }
-    let parts = uri
-        .path()
-        .trim_matches('/')
-        .split('/')
-        .map(str::to_ascii_lowercase)
-        .collect::<Vec<_>>();
-    if !(parts.len() == 3 || parts.len() == 4) || parts[0] != "api" {
+    let Some((controller, action)) = route(uri.path()) else {
         return StatusCode::NOT_FOUND.into_response();
-    }
-    match (parts[1].as_str(), parts[2].as_str()) {
+    };
+    let origin = origin_of(&headers);
+    match (controller.as_str(), action.as_str()) {
         ("info", "getinfocert") => Json(json!("1")).into_response(),
         ("signhash", "version") => Json(json!("3333333333333333")).into_response(),
         ("hubclient", "getcert") => {
-            let result = match state.certificates() {
-                Ok(certs) if certs.is_empty() => Response {
+            let state = state.clone();
+            let result = match tokio::task::spawn_blocking(move || state.certificates()).await {
+                Ok(Ok(certs)) if certs.is_empty() => Response {
                     status: 0,
                     data: None,
                     message: None,
                 },
-                Ok(certs) => Response::success(certs, "SUCCESS"),
-                Err(e) => Response::error(500, e.to_string()),
+                Ok(Ok(certs)) => Response::success(certs, "SUCCESS"),
+                Ok(Err(error)) => Response::error(500, error.to_string()),
+                Err(error) => Response::error(500, error.to_string()),
             };
             Json(result).into_response()
         }
         ("hubclient", "signhash") => {
-            if !state.api_signing_enabled.load(Ordering::SeqCst) {
-                return Json(Response::<Value>::error(
-                    403,
-                    "Chưa cho phép ký hash qua API trong ứng dụng desktop",
-                ))
-                .into_response();
-            }
             let request = match serde_json::from_slice::<SignHashRequest>(&body) {
                 Ok(request) => request,
                 Err(e) => {
+                    if !state.api_signing_enabled.load(Ordering::SeqCst) && !state.has_sign_gate() {
+                        return forbidden();
+                    }
                     return Json(Response::<Value>::error(
                         500,
                         format!("Invalid SignHash request: {e}"),
@@ -177,6 +249,9 @@ async fn dispatch(
                     .into_response();
                 }
             };
+            if let Some(response) = allow_sign(&state, &origin, "SIGNHASH", &request.serinumber) {
+                return response;
+            }
             match tokio::task::spawn_blocking(move || state.sign_hash(request)).await {
                 Ok(response) => Json(response).into_response(),
                 Err(e) => Json(Response::<Value>::error(500, e.to_string())).into_response(),
@@ -188,16 +263,12 @@ async fn dispatch(
         ))
         .into_response(),
         ("hubclient", "signpdf") => {
-            if !state.api_signing_enabled.load(Ordering::SeqCst) {
-                return Json(Response::<Value>::error(
-                    403,
-                    "Chưa cho phép ký qua API trong ứng dụng desktop",
-                ))
-                .into_response();
-            }
             let request = match serde_json::from_slice::<SignPdfRequest>(&body) {
                 Ok(request) => request,
                 Err(e) => {
+                    if !state.api_signing_enabled.load(Ordering::SeqCst) && !state.has_sign_gate() {
+                        return forbidden();
+                    }
                     return Json(Response::<Value>::error(
                         500,
                         format!("Lỗi không xác định:{e}"),
@@ -205,12 +276,39 @@ async fn dispatch(
                     .into_response();
                 }
             };
+            if let Some(response) = allow_sign(&state, &origin, "SIGNPDF", &request.serinumber) {
+                return response;
+            }
             match tokio::task::spawn_blocking(move || state.sign_pdf(request)).await {
                 Ok(response) => Json(response).into_response(),
                 Err(e) => Json(Response::<Value>::error(500, e.to_string())).into_response(),
             }
         }
-        ("hubclient", "signxml" | "signooxml") => Json(Response::<Value>::error(
+        ("hubclient", "signxml") => {
+            let request = match serde_json::from_slice::<SignXmlRequest>(&body) {
+                Ok(request) => request,
+                Err(error) => {
+                    if !state.api_signing_enabled.load(Ordering::SeqCst) && !state.has_sign_gate() {
+                        return forbidden();
+                    }
+                    return Json(Response::<Value>::error(
+                        500,
+                        format!("Lỗi không xác định:{error}"),
+                    ))
+                    .into_response();
+                }
+            };
+            if let Some(response) = allow_sign(&state, &origin, "SIGNXML", &request.serinumber) {
+                return response;
+            }
+            match tokio::task::spawn_blocking(move || state.sign_xml(request)).await {
+                Ok(response) => Json(response).into_response(),
+                Err(error) => {
+                    Json(Response::<Value>::error(500, error.to_string())).into_response()
+                }
+            }
+        }
+        ("hubclient", "signooxml") => Json(Response::<Value>::error(
             501,
             "Chức năng ký tài liệu chưa được triển khai; không có tài liệu nào được ký",
         ))

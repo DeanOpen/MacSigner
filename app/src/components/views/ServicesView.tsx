@@ -131,7 +131,7 @@ export function ServicesView() {
           <Service
             id="ctsign"
             title={`${serviceBrands.ctsign.name} ${serviceBrands.ctsign.version}`}
-            desc="HTTP GetCert, SignHash, signpdf — tương thích CTSigningHub (gốc dùng 32001)"
+            desc="HTTP cho dichvucong.gdt.gov.vn (GetCert, ký XML/hash/PDF). Cổng 32001. Tắt ký tự động thì mỗi lần ký hiện hộp thoại PIN."
             state={services.data?.ctsign}
             port={s.ctsign.port}
             autostart={s.ctsign.enabled}

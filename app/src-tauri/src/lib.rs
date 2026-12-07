@@ -42,9 +42,16 @@ pub fn run(initial_file: Option<String>) {
     let settings = Settings::load(&settings_path).unwrap_or_default();
     macsigner::activity::open(settings_path.with_file_name("activity.jsonl"));
     let signing = SigningState::default();
-    let ctsign = CtsignService::new(signing.clone()).expect("tokio runtime");
+    signing.set_certificate_source(Arc::new(
+        macsigner::ctsign::discover::cached_certificate_ders,
+    ));
     // Browser signing requests are approved by the user in this window.
     let browser = Arc::new(bridge::BrowserSigning::default());
+    let gate = browser.clone();
+    signing.set_sign_gate(Arc::new(move |approval| {
+        gate.approve_ctsign(&approval.origin, &approval.action, &approval.serial)
+    }));
+    let ctsign = CtsignService::new(signing.clone()).expect("tokio runtime");
     let state = AppState {
         signing,
         esign: Mutex::new(EsignService::with_backend(browser.clone())),
@@ -56,11 +63,7 @@ pub fn run(initial_file: Option<String>) {
         reader_status: Mutex::new(String::new()),
         initial_file: Mutex::new(initial_file),
     };
-    // Services the user enabled start with the app; failures surface in the UI.
-    // ESIGN starts in setup, once its prompts have a window to show in.
-    if settings.ctsign.enabled {
-        let _ = state.ctsign.lock().unwrap().start(&settings.ctsign);
-    }
+    // Both browser services start in setup, after the PIN prompt has a window.
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
@@ -72,6 +75,10 @@ pub fn run(initial_file: Option<String>) {
             usb::spawn(app.handle().clone());
             browser.attach(app.handle().clone());
             updater::spawn(app.handle().clone(), browser.clone());
+            if settings.ctsign.enabled {
+                let state = tauri::Manager::state::<AppState>(app);
+                let _ = state.ctsign.lock().unwrap().start(&settings.ctsign);
+            }
             if settings.esign.enabled {
                 let state = tauri::Manager::state::<AppState>(app);
                 let _ = state.esign.lock().unwrap().start(&settings.esign);
