@@ -246,7 +246,7 @@ async fn certificate_wire_shape_and_unimplemented_operations_are_honest() {
         STANDARD.decode(cert["pemCert"].as_str().unwrap()).unwrap(),
         include_bytes!("fixtures/ctsign/certificate.der")
     );
-    for action in ["signxml", "signooxml"] {
+    for action in ["signooxml"] {
         let (_, response) = call(
             state(),
             "POST",
@@ -336,4 +336,30 @@ async fn signpdf_follows_original_contract() {
     let reports = macsigner::pdf::verify(&signed);
     assert_eq!(reports.len(), 2);
     assert!(reports.iter().all(|r| r.valid()));
+}
+
+#[tokio::test]
+async fn signxml_returns_the_input_with_a_signature_inserted() {
+    let xml = "<?xml version=\"1.0\"?>\r\n<HSoThueDTu xmlns=\"urn:test\">\r\n  <HSoKhaiThue id=\"ID1\">á</HSoKhaiThue>\r\n</HSoThueDTu>";
+    let state = state();
+    let serial = state.certificates().unwrap()[0].serinumber.clone();
+    let body = json!({
+        "requestId": "r1", "serinumber": serial,
+        "dataFile": STANDARD.encode(format!("\u{feff}{xml}")),
+        "dataBV": ["HSoKhaiThue"], "cks": "HSoThueDTu/CKyDTu",
+    });
+    let path = "/api/HubClient/signxml";
+    let (_, locked) = call(state.clone(), "POST", path, body.clone()).await;
+    assert_eq!(locked["status"], 403);
+    state
+        .api_signing_enabled
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let (_, response) = call(state, "POST", path, body).await;
+    assert_eq!(response["status"], 200, "{response}");
+    let signed =
+        String::from_utf8(STANDARD.decode(response["data"].as_str().unwrap()).unwrap()).unwrap();
+    let start = signed.find("<CKyDTu><Signature ").unwrap();
+    let end = signed.find("</CKyDTu>").unwrap() + "</CKyDTu>".len();
+    assert_eq!(format!("{}{}", &signed[..start], &signed[end..]), xml);
+    assert!(signed.contains("<Reference URI=\"#ID1\">"));
 }

@@ -554,6 +554,36 @@ impl SigningState {
 }
 
 impl SigningState {
+    /// Implements `HubClient/signxml`: returns the signed XML as base64.
+    pub fn sign_xml(&self, request: crate::ctsign::model::SignXmlRequest) -> Response<String> {
+        let run = || -> Result<Response<String>> {
+            let data = STANDARD
+                .decode(request.data_file.as_deref().unwrap_or(""))
+                .context("dataFile không phải base64")?;
+            let text = std::str::from_utf8(&data).context("Tệp XML phải dùng mã UTF-8")?;
+            let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+            let time = chrono::Local::now().format("%Y-%m-%dT%H:%M:%S").to_string();
+            let signed = self.with_identity(&request.serinumber, |identity| {
+                crate::ctsign::xml::sign(
+                    text,
+                    &request.data_tags,
+                    &request.cks,
+                    identity.der(),
+                    &time,
+                    |bytes| identity.sign(bytes, Algorithm::Sha256Rsa),
+                )
+            })?;
+            Ok(match signed {
+                Some(xml) => Response::success(STANDARD.encode(xml), "SUCCESS"),
+                None => Response::error(
+                    404,
+                    format!("Không tìm thấy CTS có serinumber {}", request.serinumber),
+                ),
+            })
+        };
+        run().unwrap_or_else(|e| Response::error(500, e.to_string()))
+    }
+
     /// Implements `HubClient/signpdf` with the original request/response shape.
     pub fn sign_pdf(&self, request: crate::ctsign::model::SignPdfRequest) -> Response<String> {
         use crate::pdf::{Appearance, SignOptions};

@@ -537,8 +537,8 @@ fn ctsign_live(address: SocketAddr, state: &SigningState) -> Vec<Check> {
         ),
         Check::new(
             "CTSIGN",
-            "API signxml trả 501 (chưa triển khai)",
-            expect(address, "/api/HubClient/signxml", Some(&json!({})), |v| {
+            "API signooxml trả 501 (chưa triển khai)",
+            expect(address, "/api/HubClient/signooxml", Some(&json!({})), |v| {
                 v["status"] == 501
             }),
         ),

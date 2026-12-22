@@ -1,7 +1,7 @@
 use crate::{
     activity::{Call, Channel},
     ctsign::{
-        model::{Response, SignHashRequest, SignPdfRequest},
+        model::{Response, SignHashRequest, SignPdfRequest, SignXmlRequest},
         signing::SigningState,
     },
 };
@@ -73,7 +73,10 @@ async fn record_call(request: Request, next: middleware::Next) -> HttpResponse {
         .unwrap_or(path)
         .to_owned();
     let lower = action.to_ascii_lowercase();
-    let signing = lower == "hubclient/signhash" || lower == "hubclient/signpdf";
+    let signing = matches!(
+        lower.as_str(),
+        "hubclient/signhash" | "hubclient/signpdf" | "hubclient/signxml"
+    );
     let call = Call::start(
         Channel::Ctsign,
         format!("{} {action}", request.method()),
@@ -210,7 +213,30 @@ async fn dispatch(
                 Err(e) => Json(Response::<Value>::error(500, e.to_string())).into_response(),
             }
         }
-        ("hubclient", "signxml" | "signooxml") => Json(Response::<Value>::error(
+        ("hubclient", "signxml") => {
+            if !state.api_signing_enabled.load(Ordering::SeqCst) {
+                return Json(Response::<Value>::error(
+                    403,
+                    "Chưa cho phép ký qua API trong ứng dụng desktop",
+                ))
+                .into_response();
+            }
+            let request = match serde_json::from_slice::<SignXmlRequest>(&body) {
+                Ok(request) => request,
+                Err(e) => {
+                    return Json(Response::<Value>::error(
+                        500,
+                        format!("Invalid SignXml request: {e}"),
+                    ))
+                    .into_response();
+                }
+            };
+            match tokio::task::spawn_blocking(move || state.sign_xml(request)).await {
+                Ok(response) => Json(response).into_response(),
+                Err(e) => Json(Response::<Value>::error(500, e.to_string())).into_response(),
+            }
+        }
+        ("hubclient", "signooxml") => Json(Response::<Value>::error(
             501,
             "Chức năng ký tài liệu chưa được triển khai; không có tài liệu nào được ký",
         ))
