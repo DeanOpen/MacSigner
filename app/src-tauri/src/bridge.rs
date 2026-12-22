@@ -19,6 +19,7 @@ use std::{
     time::Duration,
 };
 use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_notification::NotificationExt;
 
 /// How long a prompt waits for the user before the request fails.
 const WAIT: Duration = Duration::from_secs(120);
@@ -88,12 +89,34 @@ impl BrowserSigning {
         self.current.lock().map(|c| c.is_some()).unwrap_or(false)
     }
 
+    /// Raises the window and tells the user a prompt is waiting. Newer macOS refuses to let an
+    /// app take focus from the browser the user is working in, so when the window is still not
+    /// focused a system notification (generic text only) asks the user to open MacSigner; the
+    /// Dock icon also bounces.
     fn bring_to_front(app: &AppHandle) {
-        if let Some(window) = app.get_webview_window("main") {
-            let _ = window.unminimize();
-            let _ = window.show();
-            let _ = window.set_focus();
-            let _ = window.request_user_attention(Some(tauri::UserAttentionType::Critical));
+        let Some(window) = app.get_webview_window("main") else { return };
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+        let _ = window.request_user_attention(Some(tauri::UserAttentionType::Critical));
+        // set_focus takes effect asynchronously; this runs on a request thread, so waiting is harmless.
+        std::thread::sleep(Duration::from_millis(400));
+        let focused = window.is_focused().unwrap_or(false);
+        if cfg!(debug_assertions) {
+            eprintln!(
+                "[bridge] after bring_to_front: visible={:?} minimized={:?} focused={focused}",
+                window.is_visible().ok(),
+                window.is_minimized().ok()
+            );
+        }
+        if !focused {
+            // A failure to notify (permission off) must not affect the request.
+            let _ = app
+                .notification()
+                .builder()
+                .title("MacSigner cần bạn xác nhận")
+                .body("Mở MacSigner để chọn chứng thư hoặc nhập mã PIN cho yêu cầu ký.")
+                .show();
         }
     }
 

@@ -26,6 +26,8 @@ export function BrowserSignDialog() {
   // When the current prompt appeared: a modal close that arrives within moments of it (e.g. the previous
   // prompt's dialog closing while this one opens) is not a decision by the user and must not decline.
   const shownAt = useRef(0);
+  // Id of the prompt on screen, so a re-sync never resets the form of a prompt the user is filling in.
+  const shownId = useRef<number | null>(null);
 
   useEffect(() => {
     if (!isTauri()) return;
@@ -34,20 +36,32 @@ export function BrowserSignDialog() {
     const show = (p: BrowserSignPrompt | null) => {
       if (disposed || !p) return;
       shownAt.current = Date.now();
+      shownId.current = p.id;
       setPrompt(p);
       setCertId(p.certificates[0]?.id ?? "");
       setPin("");
       setBusy(false);
     };
     api.esignPending().then(show);
+    // A window hidden behind the browser may not have rendered the prompt: ask again when it comes back.
+    const resync = () => {
+      if (document.visibilityState === "visible") api.esignPending().then((p) => p && p.id !== shownId.current && show(p));
+    };
+    window.addEventListener("focus", resync);
+    document.addEventListener("visibilitychange", resync);
     import("@tauri-apps/api/event").then(({ listen }) => {
       listen<BrowserSignPrompt>("esign-sign-request", (e) => show(e.payload)).then((fn) => (disposed ? fn() : unlisten.push(fn)));
-      listen<number>("esign-sign-closed", (e) => setPrompt((p) => (p?.id === e.payload ? null : p))).then((fn) =>
+      listen<number>("esign-sign-closed", (e) => {
+        if (shownId.current === e.payload) shownId.current = null;
+        setPrompt((p) => (p?.id === e.payload ? null : p));
+      }).then((fn) =>
         disposed ? fn() : unlisten.push(fn),
       );
     });
     return () => {
       disposed = true;
+      window.removeEventListener("focus", resync);
+      document.removeEventListener("visibilitychange", resync);
       unlisten.forEach((fn) => fn());
     };
   }, []);
@@ -62,6 +76,7 @@ export function BrowserSignDialog() {
     // The PIN goes straight to the signing request and is cleared here.
     api.esignAnswer(id, sign ? certId : null, sign && pin ? pin : null).finally(() => {
       setPin("");
+      if (shownId.current === id) shownId.current = null;
       setPrompt((p) => (p?.id === id ? null : p));
     });
   };
