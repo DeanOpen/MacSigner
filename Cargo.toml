@@ -30,6 +30,7 @@ tungstenite = "0.30"
 # vInvoice gateway client: blocking, rustls, certificate verification via the OS trust store.
 ureq = { version = "3", default-features = false, features = ["rustls", "platform-verifier"] }
 x509-parser = "0.18.1"
+xml-sec = "0.5"
 zeroize = "1"
 
 [target.'cfg(windows)'.dependencies]
