@@ -186,7 +186,7 @@ Nếu nhà cung cấp chưa có bản cho Mac, bạn vẫn có thể dùng MacSi
 > [!IMPORTANT]
 > Đọc được chứng thư chưa có nghĩa là chắc chắn ký được bằng PIN. Việc kiểm chứng trên macOS theo từng nhà cung cấp và từng đời USB token vẫn đang tiếp tục. Xem bảng trạng thái chi tiết tại [ETOKEN-SUPPORT.md](ETOKEN-SUPPORT.md).
 
-> **Viettel-CA V5 (Feitian ePass2003) trên Mac chip Apple:** đã thử một USB với module OpenSC có bản vá riêng đặt ở `pkcs11/opensc/` (xem [third_party/opensc-viettel](third_party/opensc-viettel/README.md)): thấy hai chứng thư và ký được một PDF thử, chữ ký xác nhận được bằng OpenSSL. Chưa thử cổng thuế, các đời USB khác hay macOS khác; module chưa nằm trong bản phát hành. **Gõ PIN bằng bàn phím ABC, không dùng Telex/VNI**: PIN 8 ký tự có thể thành 9 byte và làm mất một lần thử; token khóa sau nhiều lần sai.
+> **Viettel-CA V5 (Feitian ePass2003) trên Mac chip Apple:** đã thử một USB với module OpenSC có bản vá riêng đặt ở `pkcs11/opensc/` (xem [third_party/opensc-viettel](third_party/opensc-viettel/README.md)): thấy hai chứng thư và ký được một PDF thử, chữ ký xác nhận được bằng OpenSSL. Token này cũng đã ký được trên cổng dịch vụ công, trang thuế điện tử (giấy nộp tiền) và vInvoice. Chưa thử các đời USB khác hay macOS khác; module chưa nằm trong bản phát hành. **Gõ PIN bằng bàn phím ABC, không dùng Telex/VNI**: PIN 8 ký tự có thể thành 9 byte và làm mất một lần thử; token khóa sau nhiều lần sai.
 
 <details>
 <summary><b>Token không hiện lên? Xem cách tự kiểm tra</b></summary>
@@ -233,7 +233,7 @@ Ký từ trang thuế điện tử chỉ có trong ứng dụng cài từ bộ c
 
 Trang `https://vinvoice.viettel.vn` ký hóa đơn bằng USB token qua một công cụ Java chỉ chạy trên Windows (`SInvoice.jar`). Dịch vụ **vInvoice** là bản cài đặt độc lập, tương tác được với trang đó trên Mac; MacSigner không liên kết với Viettel hay đơn vị vận hành trang hóa đơn (xem [DISCLAIMER.md](DISCLAIMER.md)).
 
-- **Trạng thái: thử nghiệm.** Giao thức được dựng lại từ mã nguồn phía trang web và chưa chạy thử với trang thật cùng token thật. Mặc định tắt; bật trong **Dịch vụ**.
+- **Trạng thái: thử nghiệm.** Giao thức được dựng lại từ mã nguồn phía trang web. Đã ký và phát hành hóa đơn được trên trang thật với một USB token Viettel-CA V5 trên một máy. Mặc định tắt; bật trong **Dịch vụ**.
 - **Địa chỉ:** `ws://127.0.0.1:8007` (cổng trang dùng khi ký hóa đơn). Có thể bật thêm cổng `8004` trong **Dịch vụ**. Chỉ nhận yêu cầu từ origin `https://vinvoice.viettel.vn`.
 - **Hỗ trợ:** lấy chứng thư (`getCert`), ký dữ liệu SHA-1 với RSA (`sign`) và ký, phát hành hóa đơn (`signInvoices`: MacSigner gọi máy chủ hóa đơn bằng HTTPS với kiểm tra chứng chỉ TLS đầy đủ).
 - **Cần bạn xác nhận và nhập PIN** trong hộp thoại của ứng dụng, có hiện trang yêu cầu và số hóa đơn. Địa chỉ máy chủ hóa đơn do trang gửi phải thuộc đúng tên miền của trang đó, nếu không MacSigner từ chối trước khi gửi bất cứ thông tin đăng nhập nào. Mã đăng nhập hóa đơn, hash và nội dung hóa đơn không được ghi vào lịch sử.
