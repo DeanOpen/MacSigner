@@ -23,7 +23,7 @@ Những việc trước nay chỉ làm được trên Windows. Không cần mư�
 </div>
 
 > [!WARNING]
-> **MacSigner đang ở giai đoạn Alpha (đang phát triển).** Hôm nay ứng dụng đã ký và kiểm tra được chữ ký PDF, và đã nhận lệnh ký kê khai thuế trực tuyến từ trang thuế điện tử. Tính năng kê khai trực tuyến mới được kiểm thử với chứng thư thử nghiệm, **chưa được thử trên cổng thuế thật với USB token thật**. Hãy giữ lại công cụ ký hiện có cho các hồ sơ cần nộp đúng hạn. Xem [Trạng thái phát triển](#trạng-thái-phát-triển).
+> **MacSigner đang ở giai đoạn Alpha (đang phát triển).** Ứng dụng ký và kiểm tra được chữ ký PDF. Trên cổng thật với USB token Viettel-CA V5 (một máy, một token), đã ký được tờ khai XML ở cổng dịch vụ công và giấy nộp tiền (`NTDT_CER_001`) ở trang thuế điện tử; các lệnh ký khác chưa được thử trên cổng thật. Hãy giữ lại công cụ ký hiện có cho các hồ sơ cần nộp đúng hạn. Xem [Trạng thái phát triển](#trạng-thái-phát-triển).
 
 ## Vì sao có MacSigner?
 
@@ -47,10 +47,10 @@ Kết quả là người dùng Mac, từ kế toán, chủ doanh nghiệp đến
 |---|---|
 | Ký số tệp PDF: hợp đồng, công văn, tài liệu đính kèm hồ sơ | **Dùng được ngay** |
 | Kiểm tra chữ ký số trên tệp PDF nhận được | **Dùng được ngay** |
-| Ký kê khai thuế trực tuyến (thay cho plugin ký eSigner chỉ có trên Windows) | **Đã có, đang thử nghiệm.** MacSigner nhận các lệnh ký kê khai trực tuyến (`CER_001`, `ONLINE_XML_CER_001`, `ONLINE_SUBMIT_SIGNING_001`) từ trang thuế điện tử, hỏi bạn xác nhận rồi mới ký. Chữ ký trùng khớp từng byte với chữ ký mẫu của plugin gốc. Chưa được thử trên cổng thuế thật với USB token thật |
-| Ký tờ khai thuế dạng tệp XML (kê khai ngoại tuyến) | **Đang phát triển** |
-| Ký hồ sơ trên cổng dịch vụ công | **Trong lộ trình** |
-| Ký cho trang hóa đơn điện tử dùng API tương thích CTSigningHub | Đã có API (`GetCert`, `SignHash`, `signpdf`) |
+| Ký trên trang thuế điện tử (thay cho plugin ký eSigner chỉ có trên Windows) | **Đang thử nghiệm.** Nhận `CER_001`, `ONLINE_XML_CER_001`, `ONLINE_SUBMIT_SIGNING_001`, `NTDT_CER_001` (giấy nộp tiền) và `NTDT_CER_002` (đăng ký dịch vụ), hỏi bạn xác nhận rồi mới ký. `NTDT_CER_001` đã nộp được trên cổng thật; các lệnh còn lại chúng tôi chưa thử |
+| Ký tờ khai thuế dạng tệp XML (kê khai ngoại tuyến, ký tệp trong ứng dụng) | **Đang phát triển** |
+| Ký tờ khai XML trên cổng dịch vụ công (`HubClient/signxml`) | **Đang thử nghiệm.** Đã ký được trên `dichvucong.gdt.gov.vn`; `signooxml` chưa có |
+| Ký cho trang dùng API tương thích CTSigningHub | Đã có `GetCert`, `SignHash`, `signpdf`, `signxml` |
 
 <p align="center">
 <img src="assets/readme/screenshots/ky-thue-dien-tu.png" alt="Hộp thoại xác nhận khi trang thuế điện tử yêu cầu ký số" width="820"><br>
@@ -172,7 +172,7 @@ MacSigner làm việc với USB token qua chuẩn PKCS#11, là chuẩn mà các 
 
 - **Tự dò tìm:** mỗi bộ kết nối được thử trong một tiến trình riêng có giới hạn thời gian, nên một bộ kết nối lỗi không làm treo hay sập ứng dụng.
 - **Không có ô nhập đường dẫn driver:** mọi thứ được tìm tự động.
-- **Không lưu PIN:** PIN chỉ dùng cho lần ký đó, không được ghi lại ở bất kỳ đâu.
+- **Không lưu PIN:** PIN không bao giờ được ghi xuống đĩa. Sau khi bạn nhập PIN, token được mở khóa trong bộ nhớ của MacSigner và tự khóa lại khi không dùng quá thời gian đã chọn (xem [Bảo mật và quyền riêng tư](#bảo-mật-và-quyền-riêng-tư)).
 
 ### Tình hình hỗ trợ Mac của các nhà cung cấp
 
@@ -185,6 +185,8 @@ Nếu nhà cung cấp chưa có bản cho Mac, bạn vẫn có thể dùng MacSi
 
 > [!IMPORTANT]
 > Đọc được chứng thư chưa có nghĩa là chắc chắn ký được bằng PIN. Việc kiểm chứng trên macOS theo từng nhà cung cấp và từng đời USB token vẫn đang tiếp tục. Xem bảng trạng thái chi tiết tại [ETOKEN-SUPPORT.md](ETOKEN-SUPPORT.md).
+
+> **Viettel-CA V5 (Feitian ePass2003) trên Mac chip Apple:** đã thử một USB với module OpenSC có bản vá riêng đặt ở `pkcs11/opensc/` (xem [third_party/opensc-viettel](third_party/opensc-viettel/README.md)): thấy hai chứng thư và ký được một PDF thử, chữ ký xác nhận được bằng OpenSSL. Token này cũng đã ký được trên cổng dịch vụ công, trang thuế điện tử (giấy nộp tiền) và vInvoice. Chưa thử các đời USB khác hay macOS khác; module chưa nằm trong bản phát hành. **Gõ PIN bằng bàn phím ABC, không dùng Telex/VNI**: PIN 8 ký tự có thể thành 9 byte và làm mất một lần thử; token khóa sau nhiều lần sai.
 
 <details>
 <summary><b>Token không hiện lên? Xem cách tự kiểm tra</b></summary>
@@ -211,24 +213,40 @@ Với bản di động (portable), có thể đặt thư viện PKCS#11 mà nhà
 
 ## Kết nối với cổng điện tử
 
-Cổng thuế điện tử và nhiều trang hóa đơn điện tử không tự ký được: chúng gọi tới một chương trình ký chạy sẵn trên máy người dùng, và chương trình đó trước nay chỉ có cho Windows. MacSigner đóng vai trò chương trình ký đó trên Mac, qua hai dịch vụ bật hoặc tắt trong mục **Dịch vụ**:
+Cổng thuế điện tử và nhiều trang hóa đơn điện tử không tự ký được: chúng gọi tới một chương trình ký chạy sẵn trên máy người dùng, và chương trình đó trước nay chỉ có cho Windows. MacSigner đóng vai trò chương trình ký đó trên Mac, qua các dịch vụ bật hoặc tắt trong mục **Dịch vụ** (ESIGN, CTSIGN và vInvoice thử nghiệm, xem bên dưới):
 
 | Dịch vụ | Địa chỉ mặc định | Dùng cho | Trạng thái |
 |---|---|---|---|
-| **ESIGN** | `ws://127.0.0.1:8768/plugin/sign` (dự phòng cổng 8769) | Cổng thuế điện tử, kê khai trực tuyến (thay cho plugin ký eSigner) | Ký `CER_001`, `ONLINE_XML_CER_001`, `ONLINE_SUBMIT_SIGNING_001` sau khi bạn xác nhận trong ứng dụng; chưa thử trên cổng thật |
-| **CTSIGN** | `http://127.0.0.1:32001` | Trang dùng API tương thích CTSigningHub, như một số trang hóa đơn điện tử | Đã có `GetCert`, `SignHash`, `signpdf` |
+| **ESIGN** | `ws://127.0.0.1:8768/plugin/sign` (dự phòng cổng 8769) | Cổng thuế điện tử (thay cho plugin ký eSigner) | Ký `CER_001`, `ONLINE_XML_CER_001`, `ONLINE_SUBMIT_SIGNING_001`, `NTDT_CER_001`, `NTDT_CER_002` sau khi bạn xác nhận trong ứng dụng; mới `NTDT_CER_001` được thử trên cổng thật |
+| **CTSIGN** | `http://127.0.0.1:32001` | Cổng dịch vụ công và trang dùng API tương thích CTSigningHub | Đã có `GetCert`, `SignHash`, `signpdf`, `signxml` |
 
-Cả hai chỉ lắng nghe trên chính máy của bạn (`127.0.0.1`) và kiểm tra nguồn gọi (Origin, Host) trước khi xử lý. Với CTSIGN, trang web **chỉ ký được khi bạn bật** "Cho phép trang web ký qua API". Với ESIGN, **mỗi lần ký đều cần bạn xác nhận** trong hộp thoại của ứng dụng; nếu bạn từ chối hoặc không trả lời trong 2 phút, trang thuế nhận kết quả không thành công.
+Cả hai chỉ lắng nghe trên chính máy của bạn (`127.0.0.1`) và kiểm tra nguồn gọi (Origin, Host) trước khi xử lý. Với cả hai, **mỗi lần ký đều cần bạn xác nhận** trong hộp thoại của ứng dụng (nhập PIN nếu token đang khóa); nếu bạn từ chối hoặc không trả lời trong 2 phút, trang web nhận kết quả không thành công. Khi token còn khóa, CTSIGN chỉ liệt kê chứng thư cho các trang `https://*.gdt.gov.vn`. Hộp thoại CTSIGN mới qua kiểm thử tự động, chưa thử với token và cổng thật.
+
+Hộp thoại **không hiện số tiền hay tài khoản** của giấy nộp tiền: hãy kiểm tra trên trang thuế trước khi bấm ký. Nếu cổng báo lỗi sau khi ký, hãy tra cứu giấy nộp tiền trước khi ký lại để tránh nộp hai lần.
 
 Ký từ trang thuế điện tử chỉ có trong ứng dụng cài từ bộ cài (`.dmg` trên Mac). Chế độ dòng lệnh và chế độ chạy nền không có hộp thoại xác nhận nên sẽ từ chối các lệnh ký này.
 
 > [!NOTE]
 > Nếu máy đã có một chương trình khác tương thích CTSigningHub đang chạy, chương trình đó sẽ giữ cổng 32001. Khi đó hãy đổi cổng CTSIGN trong **Dịch vụ**.
 
+### vInvoice (thử nghiệm) cho trang hóa đơn điện tử Viettel
+
+Trang `https://vinvoice.viettel.vn` ký hóa đơn bằng USB token qua một công cụ Java chỉ chạy trên Windows (`SInvoice.jar`). Dịch vụ **vInvoice** là bản cài đặt độc lập, tương tác được với trang đó trên Mac; MacSigner không liên kết với Viettel hay đơn vị vận hành trang hóa đơn (xem [DISCLAIMER.md](DISCLAIMER.md)).
+
+- **Trạng thái: thử nghiệm.** Giao thức được dựng lại từ mã nguồn phía trang web. Đã ký và phát hành hóa đơn được trên trang thật với một USB token Viettel-CA V5 trên một máy. Mặc định tắt; bật trong **Dịch vụ**.
+- **Địa chỉ:** `ws://127.0.0.1:8007` (cổng trang dùng khi ký hóa đơn). Có thể bật thêm cổng `8004` trong **Dịch vụ**. Chỉ nhận yêu cầu từ origin `https://vinvoice.viettel.vn`.
+- **Hỗ trợ:** lấy chứng thư (`getCert`), ký dữ liệu SHA-1 với RSA (`sign`) và ký, phát hành hóa đơn (`signInvoices`: MacSigner gọi máy chủ hóa đơn bằng HTTPS với kiểm tra chứng chỉ TLS đầy đủ).
+- **Cần bạn xác nhận và nhập PIN** trong hộp thoại của ứng dụng, có hiện trang yêu cầu và số hóa đơn. Địa chỉ máy chủ hóa đơn do trang gửi phải thuộc đúng tên miền của trang đó, nếu không MacSigner từ chối trước khi gửi bất cứ thông tin đăng nhập nào. Mã đăng nhập hóa đơn, hash và nội dung hóa đơn không được ghi vào lịch sử.
+- **Xác nhận khi ký** (mục **Dịch vụ**, áp dụng ngay): *Một lần* (mặc định) là xác nhận lúc chọn chứng thư cũng cho phép đúng một lần ký ngay sau đó, trong 2 phút, cho đúng chứng thư và đúng trang đó; hết hạn, dùng rồi, đổi chứng thư/trang hoặc khởi động lại ứng dụng thì hỏi lại, và vẫn cần PIN nếu token chưa mở khóa. *Hai lần* hỏi ở cả bước chọn chứng thư và bước ký.
+- **Thông báo kết quả:** sau mỗi lần ký, MacSigner báo thành công (ví dụ "Đã ký xong 3 hóa đơn") hoặc lý do thất bại ngắn bằng thông báo của macOS và một thông báo nhỏ trong ứng dụng. Thông báo chỉ có số lượng và lý do chung, không có PIN, tên chứng thư hay nội dung hóa đơn. Lần đầu, macOS có thể hỏi quyền hiện thông báo. Chế độ dòng lệnh không có thông báo.
+- **Chưa có:** kiểm tra thu hồi chứng thư (OCSP tới `ocsp.viettel-ca.vn` như công cụ gốc; mới kiểm tra ngày hiệu lực) và đăng ký chứng thư lên tài khoản (`insertCert`: trang nhận thông báo không hỗ trợ, hãy tải chứng thư lên bằng tay). Chế độ dòng lệnh (`macsigner serve --vinvoice`) mở cổng nhưng từ chối mọi yêu cầu ký.
+
 ## Bảo mật và quyền riêng tư
 
 - Tài liệu được xử lý hoàn toàn trên máy, không tải lên bất kỳ máy chủ nào.
-- Không lưu PIN, mật khẩu hay khóa bí mật.
+- Không lưu PIN, mật khẩu hay khóa bí mật: PIN không bao giờ được ghi xuống đĩa.
+- Token đã mở khóa chỉ giữ mở trong bộ nhớ trong thời gian không dùng bạn chọn (**Cài đặt → Thông tin ký → Phiên token**: 5, 15, 30 hoặc 60 phút, mặc định 30 phút). Hết thời gian đó MacSigner đăng xuất token và lần ký sau hỏi lại PIN. Chọn **Không bao giờ** để giữ token mở khóa đến khi thoát ứng dụng.
+- Nếu chương trình khác dùng token làm mất phiên đăng nhập, MacSigner tự nhận ra, khóa lại và hỏi lại PIN.
 - Dịch vụ cho trình duyệt chỉ mở trong phạm vi máy, có kiểm tra nguồn gọi.
 - Lịch sử chỉ ghi thời điểm, thao tác và kết quả; không ghi nội dung tài liệu, hash hay PIN.
 
@@ -257,7 +275,7 @@ Không. MacSigner dùng chính bộ kết nối USB token mà nhà cung cấp đ
 
 <br>
 
-Đang thử nghiệm. MacSigner đã nhận lệnh ký kê khai trực tuyến từ trang thuế điện tử: khi trang thuế gửi yêu cầu, ứng dụng hiện hộp thoại để bạn chọn chứng thư, nhập PIN và xác nhận. Tính năng này đã qua kiểm thử tự động với chứng thư thử nghiệm nhưng chưa được thử trên cổng thuế thật với USB token thật. Trong lúc chờ kiểm chứng, hãy giữ công cụ ký hiện tại cho các kỳ kê khai cần nộp đúng hạn. Nếu bạn thử và gặp lỗi, hãy mở một [issue](../../issues).
+Đang thử nghiệm. Khi trang thuế gửi yêu cầu ký, ứng dụng hiện hộp thoại để bạn chọn chứng thư, nhập PIN và xác nhận. Trên cổng thật với một USB token Viettel-CA V5, đã nộp được giấy nộp tiền điện tử (`NTDT_CER_001`); một lần thử trước đó bị cổng báo lỗi cấu trúc gói tin, ký lại thì được và chưa rõ nguyên nhân. Các lệnh ký tờ khai trực tuyến mới qua kiểm thử với chứng thư thử nghiệm. Hãy giữ công cụ ký hiện tại cho các kỳ cần nộp đúng hạn. Nếu gặp lỗi, hãy mở một [issue](../../issues).
 
 </details>
 
@@ -266,7 +284,7 @@ Không. MacSigner dùng chính bộ kết nối USB token mà nhà cung cấp đ
 
 <br>
 
-Ký trực tiếp trên cổng dịch vụ công nằm trong lộ trình của MacSigner. Hiện tại, nếu thủ tục cho phép đính kèm tệp PDF đã ký số, bạn có thể ký tệp đó bằng MacSigner rồi tải lên như bình thường.
+Bật dịch vụ **CTSIGN** để ký tờ khai XML trên `dichvucong.gdt.gov.vn`: cổng gửi yêu cầu, MacSigner hỏi bạn xác nhận rồi ký. Lưu ý cổng có thể nộp hồ sơ ngay sau khi nhận chữ ký. Ký tài liệu Office (`signooxml`) chưa được hỗ trợ.
 
 </details>
 
@@ -290,7 +308,7 @@ Không. MacSigner là phần mềm độc lập, tương thích về giao thức
 
 ## Trạng thái phát triển
 
-MacSigner đang ở giai đoạn **Alpha**: ký và kiểm tra PDF đã dùng được, ký kê khai thuế trực tuyến đã có và đang chờ kiểm chứng trên cổng thật; ký tờ khai XML và cổng dịch vụ công là phần đang được tập trung phát triển.
+MacSigner đang ở giai đoạn **Alpha**: ký và kiểm tra PDF đã dùng được; ký trên cổng dịch vụ công và trang thuế điện tử đang được thử nghiệm và kiểm chứng dần trên cổng thật.
 
 | Hạng mục | Tình trạng |
 |---|---|
@@ -301,9 +319,9 @@ MacSigner đang ở giai đoạn **Alpha**: ký và kiểm tra PDF đã dùng đ
 | USB token trên macOS | Phụ thuộc nhà cung cấp có bộ kết nối cho Mac hay không |
 | API ký tương thích CTSigningHub (CTSIGN) | Đã có |
 | Lõi ký kê khai thuế trực tuyến (`CER_001`, `ONLINE_XML_CER_001`, `ONLINE_SUBMIT_SIGNING_001`) | Đã có, khớp từng byte với chữ ký mẫu của plugin gốc; thử được trong mục **Kiểm thử** |
-| Kê khai trực tuyến trên trang thuế điện tử (ESIGN) | Đã có, ký sau khi bạn xác nhận trong ứng dụng; đã kiểm thử với chứng thư thử nghiệm, chưa thử trên cổng thật với USB token thật |
-| Ký tờ khai thuế dạng tệp XML (XMLDSig) | Đang phát triển |
-| Ký hồ sơ trên cổng dịch vụ công | Trong lộ trình |
+| Ký trên trang thuế điện tử (ESIGN) | Đang thử nghiệm: `NTDT_CER_001` đã chạy trên cổng thật; lệnh khác chưa thử |
+| Ký tệp tờ khai XML trong ứng dụng | Đang phát triển |
+| Ký tờ khai XML trên cổng dịch vụ công (CTSIGN) | Đang thử nghiệm, đã ký trên cổng thật |
 | Dấu thời gian (timestamp) RFC 3161 | Chưa có |
 | Kiểm tra đầy đủ chuỗi chứng thực và thu hồi (OCSP, CRL) | Chưa có |
 | Ký tài liệu Office | Chưa có |
@@ -321,7 +339,7 @@ Bản dòng lệnh không có trong bản phát hành; build từ mã nguồn b�
 
 ```bash
 macsigner selftest                   # tự kiểm tra hai mô-đun ESIGN và CTSIGN
-macsigner serve --esign --ctsign     # chạy dịch vụ ESIGN và CTSIGN
+macsigner serve --esign --ctsign     # chạy dịch vụ ESIGN và CTSIGN (thêm --vinvoice cho vInvoice)
 macsigner esign cert-list            # liệt kê token và chứng thư tìm được
 macsigner esign sign-base64 sha256 SGVsbG8=
 macsigner ctsign --headless

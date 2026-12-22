@@ -1,7 +1,9 @@
 use crate::{
     activity::{Call, Channel},
     ctsign::{
-        model::{Response, SignHashRequest, SignPdfRequest},
+        approval::{self, Approver},
+        certificate,
+        model::{Response, SignHashRequest, SignPdfRequest, SignXmlRequest},
         signing::SigningState,
     },
 };
@@ -9,13 +11,15 @@ use axum::{
     Json, Router,
     body::{Body, Bytes},
     extract::{DefaultBodyLimit, Request, State},
-    http::{HeaderValue, Method, StatusCode, Uri, header},
+    http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header},
     middleware,
     response::{IntoResponse, Response as HttpResponse},
     routing::any,
 };
+use base64::{Engine, engine::general_purpose::STANDARD};
+use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
-use std::sync::atomic::Ordering;
+use std::sync::{Arc, atomic::Ordering};
 use tower_http::cors::{Any, CorsLayer};
 
 pub const ADDRESS: &str = "127.0.0.1:32001";
@@ -73,7 +77,10 @@ async fn record_call(request: Request, next: middleware::Next) -> HttpResponse {
         .unwrap_or(path)
         .to_owned();
     let lower = action.to_ascii_lowercase();
-    let signing = lower == "hubclient/signhash" || lower == "hubclient/signpdf";
+    let signing = matches!(
+        lower.as_str(),
+        "hubclient/signhash" | "hubclient/signpdf" | "hubclient/signxml"
+    );
     let call = Call::start(
         Channel::Ctsign,
         format!("{} {action}", request.method()),
@@ -130,8 +137,14 @@ async fn dispatch(
     State(state): State<SigningState>,
     method: Method,
     uri: Uri,
+    headers: HeaderMap,
     body: Bytes,
 ) -> HttpResponse {
+    let origin = headers
+        .get(header::ORIGIN)
+        .and_then(|h| h.to_str().ok())
+        .unwrap_or("")
+        .to_owned();
     if method != Method::GET && method != Method::POST {
         return StatusCode::METHOD_NOT_ALLOWED.into_response();
     }
@@ -148,7 +161,17 @@ async fn dispatch(
         ("info", "getinfocert") => Json(json!("1")).into_response(),
         ("signhash", "version") => Json(json!("3333333333333333")).into_response(),
         ("hubclient", "getcert") => {
-            let result = match state.certificates() {
+            let listed = match state.approver.get() {
+                // Scanning a token blocks, so keep it off the async workers.
+                Some(approver) if approval::is_tax_portal(&origin) => {
+                    let approver = approver.clone();
+                    tokio::task::spawn_blocking(move || approver.available_certificates())
+                        .await
+                        .unwrap_or_else(|e| Err(e.into()))
+                }
+                _ => state.certificates(),
+            };
+            let result = match listed {
                 Ok(certs) if certs.is_empty() => Response {
                     status: 0,
                     data: None,
@@ -160,27 +183,10 @@ async fn dispatch(
             Json(result).into_response()
         }
         ("hubclient", "signhash") => {
-            if !state.api_signing_enabled.load(Ordering::SeqCst) {
-                return Json(Response::<Value>::error(
-                    403,
-                    "Chưa cho phép ký hash qua API trong ứng dụng desktop",
-                ))
-                .into_response();
-            }
-            let request = match serde_json::from_slice::<SignHashRequest>(&body) {
-                Ok(request) => request,
-                Err(e) => {
-                    return Json(Response::<Value>::error(
-                        500,
-                        format!("Invalid SignHash request: {e}"),
-                    ))
-                    .into_response();
-                }
-            };
-            match tokio::task::spawn_blocking(move || state.sign_hash(request)).await {
-                Ok(response) => Json(response).into_response(),
-                Err(e) => Json(Response::<Value>::error(500, e.to_string())).into_response(),
-            }
+            signing_call(state, origin, &body, "SignHash", describe_hash, |s, r| {
+                s.sign_hash(r)
+            })
+            .await
         }
         ("hubclient", "getfilelocal") => Json(Response::<String>::error(
             501,
@@ -188,33 +194,128 @@ async fn dispatch(
         ))
         .into_response(),
         ("hubclient", "signpdf") => {
-            if !state.api_signing_enabled.load(Ordering::SeqCst) {
-                return Json(Response::<Value>::error(
-                    403,
-                    "Chưa cho phép ký qua API trong ứng dụng desktop",
-                ))
-                .into_response();
-            }
-            let request = match serde_json::from_slice::<SignPdfRequest>(&body) {
-                Ok(request) => request,
-                Err(e) => {
-                    return Json(Response::<Value>::error(
-                        500,
-                        format!("Lỗi không xác định:{e}"),
-                    ))
-                    .into_response();
-                }
-            };
-            match tokio::task::spawn_blocking(move || state.sign_pdf(request)).await {
-                Ok(response) => Json(response).into_response(),
-                Err(e) => Json(Response::<Value>::error(500, e.to_string())).into_response(),
-            }
+            signing_call(state, origin, &body, "SignPdf", describe_pdf, |s, r| {
+                s.sign_pdf(r)
+            })
+            .await
         }
-        ("hubclient", "signxml" | "signooxml") => Json(Response::<Value>::error(
+        ("hubclient", "signxml") => {
+            signing_call(state, origin, &body, "SignXml", describe_xml, |s, r| {
+                s.sign_xml(r)
+            })
+            .await
+        }
+        ("hubclient", "signooxml") => Json(Response::<Value>::error(
             501,
             "Chức năng ký tài liệu chưa được triển khai; không có tài liệu nào được ký",
         ))
         .into_response(),
         _ => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+/// What a signing request asks for: the certificate, how many items, and what they are.
+struct Asked {
+    serial: String,
+    count: usize,
+    details: Vec<String>,
+}
+
+fn describe_hash(request: &SignHashRequest) -> Asked {
+    Asked {
+        serial: request.serinumber.clone(),
+        count: request.hash.len(),
+        details: vec!["Giá trị băm do trang gửi; MacSigner không xem được nội dung".to_owned()],
+    }
+}
+
+fn describe_pdf(request: &SignPdfRequest) -> Asked {
+    let path = request
+        .file_path
+        .as_deref()
+        .filter(|p| !p.trim().is_empty());
+    Asked {
+        serial: request.serinumber.clone(),
+        count: 1,
+        details: vec![match path {
+            Some(path) => format!("Tệp PDF trên máy: {path}"),
+            None => "Tệp PDF do trang gửi".to_owned(),
+        }],
+    }
+}
+
+fn describe_xml(request: &SignXmlRequest) -> Asked {
+    let xml = STANDARD
+        .decode(request.data_file.as_deref().unwrap_or(""))
+        .ok()
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .unwrap_or_default();
+    Asked {
+        serial: request.serinumber.clone(),
+        count: 1,
+        details: approval::describe_xml(xml.trim_start_matches('\u{feff}')),
+    }
+}
+
+/// Parses a signing request, gets the user's approval, then signs. With the desktop
+/// prompt every call is confirmed there; without it the API switch must be on.
+async fn signing_call<R, T>(
+    state: SigningState,
+    origin: String,
+    body: &[u8],
+    name: &'static str,
+    describe: fn(&R) -> Asked,
+    sign: fn(&SigningState, R) -> Response<T>,
+) -> HttpResponse
+where
+    R: DeserializeOwned + Send + 'static,
+    T: Serialize + Send + 'static,
+{
+    let fail = |status: i32, message: String| {
+        Json(Response::<Value>::error(status, message)).into_response()
+    };
+    let approver: Option<Arc<dyn Approver>> = state.approver.get().cloned();
+    if approver.is_none() && !state.api_signing_enabled.load(Ordering::SeqCst) {
+        return fail(
+            403,
+            "Chưa cho phép ký qua API trong ứng dụng desktop".to_owned(),
+        );
+    }
+    let request = match serde_json::from_slice::<R>(body) {
+        Ok(request) => request,
+        Err(e) => return fail(500, format!("Invalid {name} request: {e}")),
+    };
+    let signed = tokio::task::spawn_blocking(move || {
+        if let Some(approver) = approver {
+            let asked = describe(&request);
+            // Do not raise a prompt for a certificate that cannot be offered.
+            let wanted = certificate::normalize_serial(&asked.serial).ok();
+            let known = approver.available_certificates().is_ok_and(|certs| {
+                certs
+                    .iter()
+                    .any(|c| certificate::normalize_serial(&c.serinumber).ok() == wanted)
+            });
+            if !known {
+                let message = format!("Không tìm thấy CTS có serinumber {}", asked.serial);
+                return Err((404, message));
+            }
+            let code = format!("CTSIGN_{}", name.to_ascii_uppercase());
+            approval::approve(
+                approver.as_ref(),
+                &code,
+                &origin,
+                &asked.serial,
+                asked.count,
+                asked.details,
+            )
+            .map_err(|e| (403, e.to_string()))?;
+        }
+        Ok(sign(&state, request))
+    })
+    .await;
+    match signed {
+        Ok(Ok(response)) => Json(response).into_response(),
+        Ok(Err((status, message))) => fail(status, message),
+        Err(e) => fail(500, e.to_string()),
     }
 }

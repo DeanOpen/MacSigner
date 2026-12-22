@@ -4,8 +4,14 @@
 // and waits for `esign_answer`: the certificate the user chose and, for a
 // token, the PIN. Nothing is signed without that answer. The PIN is used for
 // this request's login only and is never logged or returned to the page.
-use crate::{AppState, commands};
-use macsigner::esign::bridge::{Backend, Key, KeyRequest, Zeroizing};
+use crate::{AppState, approval, commands};
+use macsigner::ctsign::{
+    approval::Approver,
+    certificate,
+    model::CertificateInfo,
+    session::{self, TokenLoginLost},
+};
+use macsigner::esign::bridge::{Backend, Key, KeyRequest, Refusal, Zeroizing};
 use serde::Serialize;
 use std::{
     collections::HashMap,
@@ -18,6 +24,7 @@ use std::{
     time::Duration,
 };
 use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_notification::NotificationExt;
 
 /// How long a prompt waits for the user before the request fails.
 const WAIT: Duration = Duration::from_secs(120);
@@ -41,7 +48,32 @@ pub struct Prompt {
     pin_provided: bool,
     certificates: Vec<commands::CertDto>,
     timeout_secs: u64,
+    /// Why the prompt appears again (token login lost); omitted otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    notice: Option<String>,
+    /// vInvoice getCert in the "once" mode: this choice also covers the next signing.
+    covers_next: bool,
+    /// The user approved this signing at the getCert before it; only the PIN may be missing.
+    pre_approved: bool,
+    /// What is being signed, one line each.
+    details: Vec<String>,
 }
+
+/// Request codes that are never repeated automatically after a lost token login, because
+/// running them again is not safe. The login is still recovered (module restarted, token
+/// identities dropped), the failure is returned as a normal error, and the next request asks for
+/// the PIN.
+/// - `VINVOICE_SIGN_INVOICES` issues documents on a remote server: after a partial run some
+///   invoices already exist, and a rerun from the start would submit them again.
+const NO_AUTO_RETRY: [&str; 1] = ["VINVOICE_SIGN_INVOICES"];
+
+/// Whether a request may be asked again once, silently, after the token login was lost.
+fn auto_retry_allowed(code: &str) -> bool {
+    !NO_AUTO_RETRY.iter().any(|c| c.eq_ignore_ascii_case(code))
+}
+
+/// Shown when the same request is asked again because the token login was lost.
+const RELOGIN_NOTICE: &str = "Phiên đăng nhập token đã bị ngắt, nhập lại PIN";
 
 #[derive(Default)]
 pub struct BrowserSigning {
@@ -52,6 +84,7 @@ pub struct BrowserSigning {
     current: Mutex<Option<Prompt>>,
     /// One prompt at a time; further requests wait their turn.
     turn: Mutex<()>,
+    listing: Mutex<()>,
 }
 
 impl BrowserSigning {
@@ -64,19 +97,57 @@ impl BrowserSigning {
         self.current.lock().map(|c| c.is_some()).unwrap_or(false)
     }
 
+    /// Raises the window and tells the user a prompt is waiting. Newer macOS refuses to let an
+    /// app take focus from the browser the user is working in, so when the window is still not
+    /// focused a system notification (generic text only) asks the user to open MacSigner; the
+    /// Dock icon also bounces.
     fn bring_to_front(app: &AppHandle) {
-        if let Some(window) = app.get_webview_window("main") {
-            let _ = window.unminimize();
-            let _ = window.show();
-            let _ = window.set_focus();
-            let _ = window.request_user_attention(Some(tauri::UserAttentionType::Critical));
+        let Some(window) = app.get_webview_window("main") else {
+            return;
+        };
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+        let _ = window.request_user_attention(Some(tauri::UserAttentionType::Critical));
+        // set_focus takes effect asynchronously; this runs on a request thread, so waiting is harmless.
+        std::thread::sleep(Duration::from_millis(400));
+        let focused = window.is_focused().unwrap_or(false);
+        if cfg!(debug_assertions) {
+            eprintln!(
+                "[bridge] after bring_to_front: visible={:?} minimized={:?} focused={focused}",
+                window.is_visible().ok(),
+                window.is_minimized().ok()
+            );
+        }
+        if !focused {
+            // A failure to notify (permission off) must not affect the request.
+            let _ = app
+                .notification()
+                .builder()
+                .title("MacSigner cần bạn xác nhận")
+                .body("Mở MacSigner để chọn chứng thư hoặc nhập mã PIN cho yêu cầu ký.")
+                .show();
         }
     }
 
     fn ask(&self, app: &AppHandle, prompt: Prompt) -> Result<Answer, Box<dyn Error>> {
         let id = prompt.id;
+        let candidates: Vec<(&str, bool)> = prompt
+            .certificates
+            .iter()
+            .map(|c| (c.id.as_str(), c.needs_pin))
+            .collect();
+        if let Some(cert_id) = approval::unprompted_choice(prompt.pre_approved, &candidates) {
+            return Ok(Answer {
+                cert_id: Some(cert_id),
+                pin: None,
+            });
+        }
         let (sender, receiver) = mpsc::channel();
-        self.waiting.lock().map_err(|e| e.to_string())?.insert(id, sender);
+        self.waiting
+            .lock()
+            .map_err(|e| e.to_string())?
+            .insert(id, sender);
         if let Ok(mut current) = self.current.lock() {
             *current = Some(prompt.clone());
         }
@@ -93,26 +164,25 @@ impl BrowserSigning {
         }
         answer.map_err(|_| {
             let _ = app.emit("esign-sign-closed", id);
-            "Hết thời gian chờ người dùng xác nhận trong MacSigner".into()
+            Refusal::TimedOut.into()
         })
     }
 }
 
-impl Backend for BrowserSigning {
-    fn with_key(
+impl BrowserSigning {
+    /// One prompt-and-sign round. `notice` is shown in the prompt (a retry after a lost login).
+    fn attempt(
         &self,
         request: &KeyRequest,
         sign: &mut dyn FnMut(&dyn Key) -> Result<(), Box<dyn Error>>,
+        notice: Option<&str>,
     ) -> Result<(), Box<dyn Error>> {
         let app = self.app.get().ok_or("Ứng dụng MacSigner chưa sẵn sàng")?;
         let _turn = self.turn.lock().map_err(|e| e.to_string())?;
         let state = app.state::<AppState>();
         let certificates = commands::browser_candidates(&state, |der| request.accepts(der));
         if certificates.is_empty() {
-            return Err(
-                "Không có chứng thư còn hiệu lực khớp yêu cầu (serial/MST); hãy cắm token rồi thử lại"
-                    .into(),
-            );
+            return Err(Refusal::NoCertificate.into());
         }
         let answer = self.ask(
             app,
@@ -127,10 +197,17 @@ impl Backend for BrowserSigning {
                 pin_provided: request.pin.is_some(),
                 certificates: certificates.clone(),
                 timeout_secs: WAIT.as_secs(),
+                notice: notice.map(String::from),
+                covers_next: request.covers_next,
+                pre_approved: request.pre_approved,
+                details: request.details.clone(),
             },
         )?;
-        let cert_id = answer.cert_id.ok_or("Người dùng đã từ chối yêu cầu ký")?;
-        if !certificates.iter().any(|c| commands::same_serial(&c.id, &cert_id)) {
+        let cert_id = answer.cert_id.ok_or(Refusal::Declined)?;
+        if !certificates
+            .iter()
+            .any(|c| commands::same_serial(&c.id, &cert_id))
+        {
             return Err("Chứng thư đã chọn không thuộc danh sách được phép".into());
         }
         let pin = answer.pin.or_else(|| request.pin.clone());
@@ -141,9 +218,53 @@ impl Backend for BrowserSigning {
             .with_identity(&cert_id, |identity| {
                 sign(identity).map_err(|e| anyhow::anyhow!(e.to_string()))
             })
-            .map_err(|e| e.to_string())?
+            .map_err(|e| -> Box<dyn Error> {
+                // Typed, so `with_key` can tell a lost token login from any other failure.
+                if session::is_login_lost(&e) {
+                    Box::new(TokenLoginLost::default())
+                } else {
+                    e.to_string().into()
+                }
+            })?
             .ok_or("Chứng thư không còn khả dụng")?;
         Ok(())
+    }
+}
+
+impl Backend for BrowserSigning {
+    /// If the token turns out to be logged out (another program used it, or it was replugged),
+    /// `with_identity` has already dropped it and its siblings, so asking once more shows the
+    /// PIN field again and the web page never sees the failure. Only once: a second loss fails.
+    fn with_key(
+        &self,
+        request: &KeyRequest,
+        sign: &mut dyn FnMut(&dyn Key) -> Result<(), Box<dyn Error>>,
+    ) -> Result<(), Box<dyn Error>> {
+        let retry_allowed = auto_retry_allowed(&request.code);
+        session::retry_once(
+            |retry| self.attempt(request, sign, retry.then_some(RELOGIN_NOTICE)),
+            |error| retry_allowed && error.is::<TokenLoginLost>(),
+        )
+    }
+}
+
+impl Approver for BrowserSigning {
+    fn available_certificates(&self) -> anyhow::Result<Vec<CertificateInfo>> {
+        let app = self
+            .app
+            .get()
+            .ok_or_else(|| anyhow::anyhow!("Ứng dụng MacSigner chưa sẵn sàng"))?;
+        // The portal asks twice in a row; do not scan the token from two threads.
+        let _listing = self
+            .listing
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Listing lock poisoned"))?;
+        let state = app.state::<AppState>();
+        let offered = commands::browser_candidates(&state, |der| {
+            certificate::time_valid(der).unwrap_or(false)
+        });
+        let serials: Vec<&str> = offered.iter().map(|c| c.id.as_str()).collect();
+        commands::known_certificates(&state, &serials)
     }
 }
 
@@ -173,4 +294,28 @@ pub fn esign_answer(
             pin: pin.filter(|p| !p.is_empty()).map(Zeroizing::new),
         })
         .map_err(|_| "Yêu cầu ký đã hết hạn".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::auto_retry_allowed;
+
+    #[test]
+    fn requests_that_issue_documents_are_not_retried_automatically() {
+        assert!(!auto_retry_allowed("VINVOICE_SIGN_INVOICES"));
+        assert!(!auto_retry_allowed("vinvoice_sign_invoices"));
+    }
+
+    #[test]
+    fn signing_and_certificate_requests_keep_the_single_retry() {
+        for code in [
+            "CER_001",
+            "ONLINE_XML_CER_001",
+            "ONLINE_SUBMIT_SIGNING_001",
+            "VINVOICE_GETCERT",
+            "VINVOICE_SIGN",
+        ] {
+            assert!(auto_retry_allowed(code), "{code}");
+        }
+    }
 }

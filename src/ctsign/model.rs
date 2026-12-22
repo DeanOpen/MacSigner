@@ -76,6 +76,21 @@ pub struct SignPdfRequest {
     pub sig: Vec<PdfSignatureInfo>,
 }
 
+/// Request body of the `HubClient/signxml` API. `dataFile` is the base64 XML, `dataBV` the
+/// names of the elements to sign, `cks` the path of the element that receives the signature.
+#[derive(Debug, Clone, Deserialize)]
+pub struct SignXmlRequest {
+    #[serde(default, rename = "requestId")]
+    pub request_id: Option<String>,
+    pub serinumber: String,
+    #[serde(default, rename = "dataFile")]
+    pub data_file: Option<String>,
+    #[serde(default, rename = "dataBV")]
+    pub data_tags: Vec<String>,
+    #[serde(default)]
+    pub cks: String,
+}
+
 /// Original `PdfSignatureInfoApi`. type: 0 image+text, 1 image only, 2 text only,
 /// 3 image as background, 5 default 200x100 box with signer and date.
 #[derive(Debug, Clone, Default, Deserialize)]

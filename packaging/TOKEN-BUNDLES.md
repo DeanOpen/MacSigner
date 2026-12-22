@@ -39,6 +39,22 @@ Tauri nhận bản cấu hình tài nguyên được tạo riêng; không làm t
 
 Không có bộ kết nối phù hợp thì bước chuẩn bị thất bại thay vì tạo một gói rỗng rồi công bố có hỗ trợ. Hiện lệnh chọn macOS với manifest cục bộ này sẽ thất bại có chủ đích. Một thư viện universal có cả Intel và ARM64 cũng chưa chứng minh phụ thuộc, ký mã, giao thức hoặc thiết bị tương thích.
 
+## Module OpenSC cho Viettel-CA V5 (macOS, tùy chọn)
+
+Bản dựng OpenSC có bản vá nằm ở `third_party/opensc-viettel/` (LGPL-2.1). Script dựng ghi sẵn `token-connectors.json` cạnh `opensc-pkcs11.so` và `libopensc.13.dylib`, nên dùng được trực tiếp với script chuẩn bị:
+
+```bash
+ARCHS=arm64 OUT_DIR=.tools/opensc third_party/opensc-viettel/build-opensc-macos.sh
+node scripts/prepare-token-bundle.mjs .tools/opensc/token-connectors.json .tools/opensc .tools/token-build-new macos aarch64
+cd app && pnpm exec tauri build --config ../.tools/token-build-new/tauri.tokens.conf.json
+```
+
+Kết quả nằm ở `MacSigner.app/Contents/Resources/pkcs11/opensc/aarch64/`, nơi MacSigner dò sẵn. Dùng `ARCHS="arm64 x86_64"` và kiến trúc `universal` cho bản ứng dụng universal; module chỉ có arm64 sẽ báo lỗi sai kiến trúc trên Mac Intel (hiện trong `module_errors`, không làm hỏng các module khác). Bản dựng mặc định ghi mức bằng chứng `static-only`; đặt `EVIDENCE=signing-tested` chỉ khi chính bạn đã ký thử với token thật.
+
+- Bản dựng không có module hoàn toàn bình thường: không chạy các lệnh trên thì cấu hình Tauri mặc định không thay đổi.
+- Script chuẩn bị chấp nhận thêm tệp `.so` Mach-O cùng `.txt` và `.patch` đi kèm (giấy phép, nguồn). Tệp `.so` vẫn bị kiểm tra header và kiến trúc như `.dylib`.
+- Phát hành công khai cần ký module bằng Developer ID với hardened runtime (`SIGN_IDENTITY`) để công chứng thành công, và kèm nguyên văn giấy phép LGPL và nguồn như thư mục kết quả đã tạo. Chưa làm bước này, và CI hiện không dựng hay đóng module.
+
 ## Thêm nhà cung cấp
 
 1. Kiểm tra nguồn, hash, phụ thuộc và kiến trúc của bộ kết nối, tách USB vật lý khỏi dịch vụ ký từ xa.

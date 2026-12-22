@@ -79,3 +79,30 @@ test('rejects a hash-matching Intel module in an ARM64 manifest', () => fixture(
   options.manifest.connectors[0].files[0].sha256 = createHash('sha256').update(bytes).digest('hex');
   await assert.rejects(prepareTokenBundle(options), /architecture mismatch/);
 }));
+
+test('stages a macOS .so module with its dylib and notice files, still checking architecture', () => fixture(async options => {
+  const module = await readFile(path.join(options.sourceRoot, 'token.dylib'));
+  const notice = Buffer.from('LGPL-2.1 notice\n');
+  const digest = bytes => createHash('sha256').update(bytes).digest('hex');
+  await writeFile(path.join(options.sourceRoot, 'opensc-pkcs11.so'), module);
+  await writeFile(path.join(options.sourceRoot, 'SOURCE.txt'), notice);
+  const dylib = options.manifest.connectors[0].files[0];
+  options.manifest.connectors[0].id = 'opensc';
+  options.manifest.connectors[0].files = [
+    { source: 'opensc-pkcs11.so', name: 'opensc-pkcs11.so', sha256: digest(module) },
+    dylib,
+    { source: 'SOURCE.txt', name: 'SOURCE.txt', sha256: digest(notice) },
+  ];
+  const { config } = await prepareTokenBundle(options);
+  const targets = Object.values(JSON.parse(await readFile(config, 'utf8')).bundle.resources);
+  assert.ok(targets.includes('pkcs11/opensc/aarch64/opensc-pkcs11.so'));
+  assert.ok(targets.includes('pkcs11/opensc/aarch64/token.dylib'));
+  assert.ok(targets.includes('pkcs11/opensc/aarch64/SOURCE.txt'));
+}));
+
+test('rejects a .so that is not a Mach-O for the requested architecture', () => fixture(async options => {
+  const bytes = Buffer.from('\x7fELF not a mach-o file');
+  await writeFile(path.join(options.sourceRoot, 'opensc-pkcs11.so'), bytes);
+  options.manifest.connectors[0].files = [{ source: 'opensc-pkcs11.so', name: 'opensc-pkcs11.so', sha256: createHash('sha256').update(bytes).digest('hex') }];
+  await assert.rejects(prepareTokenBundle(options), /architecture mismatch/);
+}));

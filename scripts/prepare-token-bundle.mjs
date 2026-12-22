@@ -12,13 +12,14 @@ const inside = (root, candidate) => {
 };
 
 function verifyArchitecture(bytes, name, platform, architecture) {
-  if (name.endsWith('.sig')) return;
+  // Signatures and license/source notices that travel with a connector are not executable code.
+  if (/\.(sig|txt|patch)$/.test(name)) return;
   let supported = false;
   if (platform === 'windows' && /\.(dll|exe)$/i.test(name) && bytes.length >= 64 && bytes.toString('ascii', 0, 2) === 'MZ') {
     const offset = bytes.readUInt32LE(60);
     supported = offset + 6 <= bytes.length && bytes.toString('ascii', offset, offset + 4) === 'PE\0\0'
       && bytes.readUInt16LE(offset + 4) === { x86: 0x14c, x86_64: 0x8664, aarch64: 0xaa64 }[architecture];
-  } else if (platform === 'macos' && name.endsWith('.dylib') && bytes.length >= 8) {
+  } else if (platform === 'macos' && /\.(dylib|so)$/.test(name) && bytes.length >= 8) {
     const magic = bytes.readUInt32BE(0);
     const littleEndian = [0xcefaedfe, 0xcffaedfe, 0xbebafeca, 0xbfbafeca].includes(magic);
     const number = offset => littleEndian ? bytes.readUInt32LE(offset) : bytes.readUInt32BE(offset);

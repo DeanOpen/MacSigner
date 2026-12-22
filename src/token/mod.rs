@@ -9,4 +9,4 @@ pub mod remote;
 pub mod windows_store;
 pub mod worker_protocol;
 
-pub use context::context;
+pub use context::{context, reset};
