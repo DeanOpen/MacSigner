@@ -2,8 +2,8 @@
 mod approval;
 mod bridge;
 mod commands;
-mod session;
 mod notify;
+mod session;
 mod stamp;
 mod updater;
 mod usb;
@@ -50,12 +50,15 @@ pub fn run(initial_file: Option<String>) {
     let ctsign = CtsignService::new(signing.clone()).expect("tokio runtime");
     // Browser signing requests are approved by the user in this window.
     let browser = Arc::new(bridge::BrowserSigning::default());
+    let _ = signing.approver.set(browser.clone());
     let notifier = Arc::new(notify::ResultNotifier::default());
     let state = AppState {
         signing,
         esign: Mutex::new(EsignService::with_backend(browser.clone())),
         ctsign: Mutex::new(ctsign),
-        vinvoice: Mutex::new(VinvoiceService::with_backend(browser.clone()).with_notifier(notifier.clone())),
+        vinvoice: Mutex::new(
+            VinvoiceService::with_backend(browser.clone()).with_notifier(notifier.clone()),
+        ),
         settings: Mutex::new(settings.clone()),
         settings_path,
         tokens: Mutex::new(Vec::new()),
@@ -92,7 +95,9 @@ pub fn run(initial_file: Option<String>) {
             }
             // Token PIN dialogs (Windows store keys) open in front of our window.
             #[cfg(windows)]
-            if let Some(hwnd) = tauri::Manager::get_webview_window(app, "main").and_then(|w| w.hwnd().ok()) {
+            if let Some(hwnd) =
+                tauri::Manager::get_webview_window(app, "main").and_then(|w| w.hwnd().ok())
+            {
                 macsigner::certstore::set_owner_window(hwnd.0 as isize);
             }
             Ok(())

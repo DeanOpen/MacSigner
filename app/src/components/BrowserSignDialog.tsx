@@ -13,6 +13,9 @@ const commandLabels: Record<string, string> = {
   CER_001: "Ký xác thực chứng thư",
   ONLINE_XML_CER_001: "Ký tờ khai trực tuyến",
   ONLINE_SUBMIT_SIGNING_001: "Ký nộp hồ sơ trực tuyến",
+  CTSIGN_SIGNXML: "Ký hồ sơ XML",
+  CTSIGN_SIGNPDF: "Ký tệp PDF",
+  CTSIGN_SIGNHASH: "Ký giá trị băm",
   VINVOICE_GETCERT: "Chọn chứng thư để dùng với hóa đơn (không ký)",
   VINVOICE_SIGN: "Ký dữ liệu hóa đơn",
   VINVOICE_SIGN_INVOICES: "Ký và phát hành hóa đơn",
@@ -127,6 +130,13 @@ export function BrowserSignDialog() {
             </>
           )}
         </dl>
+        {(prompt.details?.length ?? 0) > 0 && (
+          <ul className="flex flex-col gap-1 break-words text-[13px]">
+            {prompt.details.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        )}
         {prompt.certificates.length > 1 ? (
           <SelectField
             label="Chứng thư"
@@ -142,7 +152,7 @@ export function BrowserSignDialog() {
             <dl className="grid grid-cols-[7rem_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-[13px]">
               <dt className="text-muted">Chứng thư</dt>
               <dd className="truncate">
-                {cert.fields.commonName} · {cert.issuerName}
+                {cert.fields.commonName} · {cert.fields.taxCode || cert.issuerName}
               </dd>
               <dt className="text-muted">Hiệu lực đến</dt>
               <dd>{formatDate(cert.validTo)}</dd>

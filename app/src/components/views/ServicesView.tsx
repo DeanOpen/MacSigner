@@ -1,9 +1,9 @@
 import { Button, Label, NumberField } from "@heroui/react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation } from "@tanstack/react-query";
 import { Power, RefreshCcw, ShieldCheck } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { api, type ConfirmMode, type ServiceName, type ServiceState, type Settings } from "../../ipc/api";
-import { keys, useSaveSettings, useServiceMutation, useServices, useSettings } from "../../queries";
+import { useSaveSettings, useServiceMutation, useServices, useSettings } from "../../queries";
 import { Page } from "../Page";
 import { ServiceLogo, serviceBrands } from "../ServiceBrand";
 import { toast } from "../Toasts";
@@ -107,7 +107,6 @@ export function ServicesView() {
   const settings = useSettings();
   const save = useSaveSettings();
   const toggle = useServiceMutation();
-  const qc = useQueryClient();
   const diagnostics = useMutation({ mutationFn: api.vnptDiagnostics });
   const s = settings.data;
   const update = (next: Settings) =>
@@ -146,12 +145,8 @@ export function ServicesView() {
             onPort={(port) => update({ ...s, ctsign: { ...s.ctsign, port } })}
             onAutostart={(enabled) => update({ ...s, ctsign: { ...s.ctsign, enabled } })}
           >
-            <SettingRow icon={ShieldCheck} title="Cho phép trang web ký qua API" description="Khi tắt, SignHash và signpdf trả 403.">
-              <Toggle
-                label="Cho phép ký qua API"
-                isSelected={!!services.data?.apiSigning}
-                onChange={(v) => api.setApiSigning(v).then((d) => qc.setQueryData(keys.services, d))}
-              />
+            <SettingRow icon={ShieldCheck} title="Mỗi lần ký đều hỏi xác nhận" description="Trang web chỉ ký được sau khi bạn chọn Ký trong hộp thoại của MacSigner.">
+              {null}
             </SettingRow>
           </Service>
           <Service

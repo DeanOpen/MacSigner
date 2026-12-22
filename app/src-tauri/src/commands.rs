@@ -279,6 +279,34 @@ pub(crate) fn browser_candidates(
         .collect()
 }
 
+/// Full descriptions of the loaded or scanned certificates with these serials.
+pub(crate) fn known_certificates(
+    state: &AppState,
+    serials: &[&str],
+) -> anyhow::Result<Vec<macsigner::ctsign::model::CertificateInfo>> {
+    let mut ders: Vec<Vec<u8>> = state
+        .signing
+        .identities
+        .lock()
+        .map_err(|_| anyhow::anyhow!("Signer lock poisoned"))?
+        .iter()
+        .map(|i| i.der().to_vec())
+        .collect();
+    if let Ok(tokens) = state.tokens.lock() {
+        ders.extend(tokens.iter().map(|t| t.der.clone()));
+    }
+    let mut found: Vec<macsigner::ctsign::model::CertificateInfo> = Vec::new();
+    for der in ders {
+        let info = certificate::describe(&der)?;
+        if serials.iter().any(|s| same_serial(s, &info.serinumber))
+            && !found.iter().any(|f| f.pem == info.pem)
+        {
+            found.push(info);
+        }
+    }
+    Ok(found)
+}
+
 /// Windows store (instant, no PIN) plus, when `rescan`, PKCS#11 token discovery.
 #[tauri::command]
 pub async fn list_certificates(app: AppHandle, rescan: bool) -> CmdResult<CertList> {
@@ -548,7 +576,9 @@ pub fn get_settings(state: State<'_, AppState>) -> CmdResult<Settings> {
 pub fn save_settings(state: State<'_, AppState>, settings: Settings) -> CmdResult<()> {
     settings.save(&state.settings_path)?;
     // Applies at once, no restart: a shorter limit locks idle tokens on the next check.
-    state.signing.set_token_idle_limit(settings.token_idle_limit());
+    state
+        .signing
+        .set_token_idle_limit(settings.token_idle_limit());
     // vInvoice's confirmation mode applies to the running service at once.
     if let Ok(vinvoice) = state.vinvoice.lock() {
         vinvoice.set_confirm_mode(macsigner::vinvoice::ticket::ConfirmMode::from_setting(
@@ -643,7 +673,11 @@ pub fn set_service(
         }
         ("ctsign", false) => state.ctsign.lock().map_err(err)?.stop(),
         ("vinvoice", true) => {
-            state.vinvoice.lock().map_err(err)?.start(&settings.vinvoice)?;
+            state
+                .vinvoice
+                .lock()
+                .map_err(err)?
+                .start(&settings.vinvoice)?;
         }
         ("vinvoice", false) => state.vinvoice.lock().map_err(err)?.stop(),
         ("vnpt", true) => macsigner::vnpt::ensure_available()?,

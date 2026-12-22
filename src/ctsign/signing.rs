@@ -294,6 +294,8 @@ impl Identity {
 pub struct SigningState {
     pub identities: Arc<Mutex<Vec<Identity>>>,
     pub api_signing_enabled: Arc<AtomicBool>,
+    /// The desktop app's approval prompt; unset on the command line.
+    pub approver: Arc<std::sync::OnceLock<Arc<dyn crate::ctsign::approval::Approver>>>,
     /// Idle seconds after which an unlocked token locks again; 0 = never.
     token_idle_secs: Arc<AtomicU64>,
 }

@@ -56,6 +56,8 @@ pub struct KeyRequest {
     /// Tell the user their choice also covers the next signing (vInvoice
     /// getCert in the "once" confirmation mode).
     pub covers_next: bool,
+    /// Lines describing what is being signed, shown in the prompt.
+    pub details: Vec<String>,
     constraints: Value,
     sha1: bool,
 }
@@ -87,6 +89,7 @@ impl KeyRequest {
             tin: checked("CHECK_TIN").then(|| text("TIN_VALID").to_owned()),
             pre_approved: false,
             covers_next: false,
+            details: Vec::new(),
             pin: Some(text("PIN_CODE"))
                 .filter(|p| !p.is_empty())
                 .map(|p| Zeroizing::new(p.to_owned())),
@@ -126,6 +129,7 @@ impl KeyRequest {
             pin: None,
             pre_approved: false,
             covers_next: false,
+            details: Vec::new(),
             sha1,
         }
     }

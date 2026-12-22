@@ -5,7 +5,12 @@
 // token, the PIN. Nothing is signed without that answer. The PIN is used for
 // this request's login only and is never logged or returned to the page.
 use crate::{AppState, approval, commands};
-use macsigner::ctsign::session::{self, TokenLoginLost};
+use macsigner::ctsign::{
+    approval::Approver,
+    certificate,
+    model::CertificateInfo,
+    session::{self, TokenLoginLost},
+};
 use macsigner::esign::bridge::{Backend, Key, KeyRequest, Refusal, Zeroizing};
 use serde::Serialize;
 use std::{
@@ -50,6 +55,8 @@ pub struct Prompt {
     covers_next: bool,
     /// The user approved this signing at the getCert before it; only the PIN may be missing.
     pre_approved: bool,
+    /// What is being signed, one line each.
+    details: Vec<String>,
 }
 
 /// Request codes that are never repeated automatically after a lost token login, because
@@ -77,6 +84,7 @@ pub struct BrowserSigning {
     current: Mutex<Option<Prompt>>,
     /// One prompt at a time; further requests wait their turn.
     turn: Mutex<()>,
+    listing: Mutex<()>,
 }
 
 impl BrowserSigning {
@@ -94,7 +102,9 @@ impl BrowserSigning {
     /// focused a system notification (generic text only) asks the user to open MacSigner; the
     /// Dock icon also bounces.
     fn bring_to_front(app: &AppHandle) {
-        let Some(window) = app.get_webview_window("main") else { return };
+        let Some(window) = app.get_webview_window("main") else {
+            return;
+        };
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
@@ -134,7 +144,10 @@ impl BrowserSigning {
             });
         }
         let (sender, receiver) = mpsc::channel();
-        self.waiting.lock().map_err(|e| e.to_string())?.insert(id, sender);
+        self.waiting
+            .lock()
+            .map_err(|e| e.to_string())?
+            .insert(id, sender);
         if let Ok(mut current) = self.current.lock() {
             *current = Some(prompt.clone());
         }
@@ -187,10 +200,14 @@ impl BrowserSigning {
                 notice: notice.map(String::from),
                 covers_next: request.covers_next,
                 pre_approved: request.pre_approved,
+                details: request.details.clone(),
             },
         )?;
         let cert_id = answer.cert_id.ok_or(Refusal::Declined)?;
-        if !certificates.iter().any(|c| commands::same_serial(&c.id, &cert_id)) {
+        if !certificates
+            .iter()
+            .any(|c| commands::same_serial(&c.id, &cert_id))
+        {
             return Err("Chứng thư đã chọn không thuộc danh sách được phép".into());
         }
         let pin = answer.pin.or_else(|| request.pin.clone());
@@ -228,6 +245,26 @@ impl Backend for BrowserSigning {
             |retry| self.attempt(request, sign, retry.then_some(RELOGIN_NOTICE)),
             |error| retry_allowed && error.is::<TokenLoginLost>(),
         )
+    }
+}
+
+impl Approver for BrowserSigning {
+    fn available_certificates(&self) -> anyhow::Result<Vec<CertificateInfo>> {
+        let app = self
+            .app
+            .get()
+            .ok_or_else(|| anyhow::anyhow!("Ứng dụng MacSigner chưa sẵn sàng"))?;
+        // The portal asks twice in a row; do not scan the token from two threads.
+        let _listing = self
+            .listing
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Listing lock poisoned"))?;
+        let state = app.state::<AppState>();
+        let offered = commands::browser_candidates(&state, |der| {
+            certificate::time_valid(der).unwrap_or(false)
+        });
+        let serials: Vec<&str> = offered.iter().map(|c| c.id.as_str()).collect();
+        commands::known_certificates(&state, &serials)
     }
 }
 

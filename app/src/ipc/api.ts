@@ -169,6 +169,8 @@ export interface BrowserSignPrompt {
   coversNext: boolean;
   /** vInvoice signing the user already approved at getCert; only the PIN is still needed. */
   preApproved: boolean;
+  /** What is being signed, one line each. */
+  details: string[];
 }
 
 /** Result of a vInvoice signing (event "vinvoice-result"): counts and generic text only. */
