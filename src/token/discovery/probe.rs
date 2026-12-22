@@ -4,7 +4,7 @@ use std::{
     fs,
     io::{self, Read, Seek, SeekFrom},
     path::Path,
-    process::{Command, Stdio},
+    process::{Child, Command, ExitStatus, Stdio},
     thread,
     time::{Duration, Instant},
 };
@@ -56,6 +56,28 @@ fn machine_matches(machine: u16, architecture: &str) -> bool {
     )
 }
 
+/// Upper bound for one probe child. Some middleware needs many round trips to the token
+/// (OpenSC with a secure-messaging card such as the Feitian ePass2003 takes about 6 s to
+/// list it), and the diagnostics run one probe per module and one per token. The limit
+/// stays finite so a hung driver is still killed, but it no longer cuts off a slow, healthy one.
+const PROBE_TIME_LIMIT: Duration = Duration::from_secs(30);
+
+/// Wait for `child`, killing it if it outlives `limit`.
+fn wait_with_limit(child: &mut Child, limit: Duration) -> Result<ExitStatus, Box<dyn Error>> {
+    let deadline = Instant::now() + limit;
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(status);
+        }
+        if Instant::now() >= deadline {
+            child.kill()?;
+            child.wait()?;
+            return Err("PKCS#11 probe timed out".into());
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+}
+
 /// Run untrusted vendor middleware in a child, so a broken DLL cannot crash the parent.
 pub(super) fn probe(module: &Path, mode: &str, slot: Option<u64>) -> Result<Value, Box<dyn Error>> {
     if let Some(worker) = crate::token::remote::WorkerClient::for_module(module)? {
@@ -92,18 +114,12 @@ pub(super) fn probe(module: &Path, mode: &str, slot: Option<u64>) -> Result<Valu
         io::copy(&mut stdout, &mut io::sink())?;
         Ok(output)
     });
-    let deadline = Instant::now() + Duration::from_secs(8);
-    let status = loop {
-        if let Some(status) = child.try_wait()? {
-            break status;
-        }
-        if Instant::now() >= deadline {
-            child.kill()?;
-            child.wait()?;
+    let status = match wait_with_limit(&mut child, PROBE_TIME_LIMIT) {
+        Ok(status) => status,
+        Err(error) => {
             let _ = reader.join();
-            return Err("PKCS#11 probe timed out".into());
+            return Err(error);
         }
-        thread::sleep(Duration::from_millis(25));
     };
     let output = reader.join().map_err(|_| "PKCS#11 probe reader failed")??;
     if !status.success() {
@@ -118,6 +134,39 @@ pub(super) fn probe(module: &Path, mode: &str, slot: Option<u64>) -> Result<Valu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn probe_time_limit_is_generous_but_bounded() {
+        assert!(PROBE_TIME_LIMIT >= Duration::from_secs(20));
+        assert!(PROBE_TIME_LIMIT <= Duration::from_secs(60));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_slow_child_within_the_limit_is_waited_for() {
+        let mut child = Command::new("sh")
+            .args(["-c", "sleep 0.3; exit 0"])
+            .spawn()
+            .unwrap();
+        let started = Instant::now();
+        let status = wait_with_limit(&mut child, Duration::from_secs(10)).unwrap();
+        assert!(status.success());
+        assert!(started.elapsed() >= Duration::from_millis(250));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_child_past_the_limit_is_killed() {
+        let mut child = Command::new("sh")
+            .args(["-c", "exec sleep 30"])
+            .spawn()
+            .unwrap();
+        let started = Instant::now();
+        let error = wait_with_limit(&mut child, Duration::from_millis(200)).unwrap_err();
+        assert!(error.to_string().contains("timed out"));
+        assert!(started.elapsed() < Duration::from_secs(10));
+        assert!(child.try_wait().unwrap().is_some(), "child was reaped");
+    }
 
     #[test]
     fn pe_architecture_must_match_the_running_process() {

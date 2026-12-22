@@ -2,12 +2,12 @@ use macsigner::{
     cli_esign, config,
     ctsign::signing::SigningState,
     selftest::{self, Outcome},
-    services::{CtsignService, EsignService},
+    services::{CtsignService, EsignService, VinvoiceService},
 };
 
 const HELP: &str = "MacSigner — ESIGN + CTSIGN trong một ứng dụng Rust.
 Cách dùng:
-  macsigner serve [--esign] [--ctsign]
+  macsigner serve [--esign] [--ctsign] [--vinvoice]
                                  Chạy dịch vụ không giao diện. Không có cờ: chạy
                                  các dịch vụ đang bật trong cấu hình
   macsigner selftest             Tự kiểm tra cả hai mô-đun (mã thoát 1 nếu lỗi)
@@ -20,27 +20,34 @@ Biến môi trường: MACSIGNER_CONFIG đặt đường dẫn tệp cấu hình
 fn serve(args: &[String]) -> Result<(), String> {
     let path = config::default_path();
     let settings = config::Settings::load(&path)?;
-    let (esign_on, ctsign_on) = if args.is_empty() {
-        (settings.esign.enabled, settings.ctsign.enabled)
+    let (esign_on, ctsign_on, vinvoice_on) = if args.is_empty() {
+        (
+            settings.esign.enabled,
+            settings.ctsign.enabled,
+            settings.vinvoice.enabled,
+        )
     } else {
-        let mut flags = (false, false);
+        let mut flags = (false, false, false);
         for arg in args {
             match arg.as_str() {
                 "--esign" => flags.0 = true,
                 "--ctsign" => flags.1 = true,
+                "--vinvoice" => flags.2 = true,
                 other => return Err(format!("Tùy chọn không hợp lệ: {other}")),
             }
         }
         flags
     };
-    if !esign_on && !ctsign_on {
+    if !esign_on && !ctsign_on && !vinvoice_on {
         return Err(format!(
-            "Không có dịch vụ nào được bật. Dùng --esign/--ctsign hoặc bật trong {}",
+            "Không có dịch vụ nào được bật. Dùng --esign/--ctsign/--vinvoice hoặc bật trong {}",
             path.display()
         ));
     }
     let mut esign = EsignService::default();
     let mut ctsign = CtsignService::new(SigningState::default()).map_err(|e| e.to_string())?;
+    // No signing backend here, so vInvoice refuses every signing request.
+    let mut vinvoice = VinvoiceService::default();
     if esign_on {
         let address = esign.start(&settings.esign)?;
         eprintln!("ESIGN WebSocket: ws://{address}/plugin/sign");
@@ -48,6 +55,12 @@ fn serve(args: &[String]) -> Result<(), String> {
     if ctsign_on {
         let address = ctsign.start(&settings.ctsign)?;
         eprintln!("CTSIGN API: http://{address} (chưa nạp khóa, ký hash bị tắt)");
+    }
+    if vinvoice_on {
+        let address = vinvoice.start(&settings.vinvoice)?;
+        eprintln!(
+            "vInvoice WebSocket: ws://{address} (chế độ dòng lệnh: từ chối mọi yêu cầu ký, chỉ ứng dụng MacSigner mới ký)"
+        );
     }
     eprintln!("Nhấn Ctrl+C để dừng.");
     tokio::runtime::Builder::new_current_thread()
@@ -58,6 +71,7 @@ fn serve(args: &[String]) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     esign.stop();
     ctsign.stop();
+    vinvoice.stop();
     Ok(())
 }
 

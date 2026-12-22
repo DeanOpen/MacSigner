@@ -537,39 +537,53 @@ fn ctsign_live(address: SocketAddr, state: &SigningState) -> Vec<Check> {
         ),
         Check::new(
             "CTSIGN",
-            "API signxml trả 501 (chưa triển khai)",
-            expect(address, "/api/HubClient/signxml", Some(&json!({})), |v| {
+            "API signooxml trả 501 (chưa triển khai)",
+            expect(address, "/api/HubClient/signooxml", Some(&json!({})), |v| {
                 v["status"] == 501
             }),
         ),
     ];
-    if api_enabled {
+    // With the desktop prompt the switch is not used: an unknown certificate is refused
+    // before anything is shown.
+    let (refused, labels) = if state.approver.get().is_some() {
+        (
+            404,
+            [
+                "API SignHash từ chối chứng thư lạ",
+                "API signpdf từ chối chứng thư lạ",
+            ],
+        )
+    } else {
+        (
+            403,
+            [
+                "API SignHash bị khóa khi chưa cho phép",
+                "API signpdf bị khóa khi chưa cho phép",
+            ],
+        )
+    };
+    if api_enabled && refused == 403 {
         checks.push(Check::skip(
             "CTSIGN",
             "API SignHash bị khóa khi chưa cho phép",
             "Đang bật ký hash qua API",
         ));
     } else {
-        checks.push(Check::new(
-            "CTSIGN",
-            "API SignHash bị khóa khi chưa cho phép",
-            expect(
-                address,
-                "/api/HubClient/SignHash",
-                Some(&json!({"serinumber": "00", "hash": []})),
-                |v| v["status"] == 403,
-            ),
-        ));
-        checks.push(Check::new(
-            "CTSIGN",
-            "API signpdf bị khóa khi chưa cho phép",
-            expect(
-                address,
-                "/api/HubClient/signpdf",
-                Some(&json!({"serinumber": "00", "sig": []})),
-                |v| v["status"] == 403,
-            ),
-        ));
+        for (label, (path, body)) in labels.into_iter().zip([
+            ("SignHash", json!({"serinumber": "00", "hash": []})),
+            ("signpdf", json!({"serinumber": "00", "sig": []})),
+        ]) {
+            checks.push(Check::new(
+                "CTSIGN",
+                label,
+                expect(
+                    address,
+                    &format!("/api/HubClient/{path}"),
+                    Some(&body),
+                    |v| v["status"] == refused,
+                ),
+            ));
+        }
     }
     checks
 }

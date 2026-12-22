@@ -21,7 +21,7 @@ pub(super) fn candidate_name(name: &str) -> bool {
     if !library_name(&name) {
         return false;
     }
-    if name == "j2pkcs11.dll" {
+    if name == "j2pkcs11.dll" || not_an_entry_module(&name) {
         return false;
     }
     let legacy = module_names();
@@ -66,23 +66,39 @@ pub(super) fn candidate_name(name: &str) -> bool {
         || name.starts_with("libepass")
 }
 
+/// Files from PKCS#11 packages (notably OpenSC) that match the name hints but are not
+/// the module to load: the support library, the logging spy and the one-PIN variant
+/// (a second copy of the same driver that would list every token twice).
+fn not_an_entry_module(name: &str) -> bool {
+    name.starts_with("libopensc.")
+        || name.starts_with("pkcs11-spy.")
+        || name.starts_with("onepin-opensc-pkcs11.")
+}
+
+/// Library suffixes of the platform. macOS loads both `.dylib` and `.so` bundles with
+/// `dlopen`; OpenSC ships its PKCS#11 module as `opensc-pkcs11.so` there.
+fn library_extensions() -> &'static [&'static str] {
+    if cfg!(windows) {
+        &[".dll"]
+    } else if cfg!(target_os = "macos") {
+        &[".dylib", ".so"]
+    } else {
+        &[".so"]
+    }
+}
+
 fn library_name(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
-    let extension = if cfg!(windows) {
-        ".dll"
-    } else if cfg!(target_os = "macos") {
-        ".dylib"
-    } else {
-        ".so"
-    };
-    name.ends_with(extension) || name.contains(&format!("{extension}."))
+    library_extensions()
+        .iter()
+        .any(|extension| name.ends_with(extension) || name.contains(&format!("{extension}.")))
 }
 
 pub(super) fn portable_candidate(path: &Path) -> bool {
     if !path
         .file_name()
         .and_then(|name| name.to_str())
-        .is_some_and(library_name)
+        .is_some_and(|name| library_name(name) && !not_an_entry_module(&name.to_ascii_lowercase()))
     {
         return false;
     }
@@ -126,6 +142,41 @@ mod tests {
         assert!(known_module_paths().any(|path| {
             path == "/Applications/VNPT-CA Token Manager.app/Contents/Resources/libvnptca_p11_v8.dylib"
         }));
+    }
+
+    #[test]
+    fn opensc_module_path_is_in_the_catalog() {
+        assert!(known_module_paths().any(|path| path == "/Library/OpenSC/lib/opensc-pkcs11.so"));
+    }
+
+    #[test]
+    fn opensc_entry_module_is_a_candidate_but_its_helpers_are_not() {
+        if cfg!(windows) {
+            return;
+        }
+        assert!(library_name("opensc-pkcs11.so"));
+        assert!(candidate_name("opensc-pkcs11.so"));
+        assert!(candidate_name("OpenSC-PKCS11.so"));
+        for helper in [
+            "libopensc.13.dylib",
+            "libopensc.so.13",
+            "pkcs11-spy.so",
+            "onepin-opensc-pkcs11.so",
+        ] {
+            assert!(!candidate_name(helper), "{helper} must not be probed");
+        }
+    }
+
+    #[test]
+    fn macos_accepts_so_bundles_next_to_dylibs() {
+        assert_eq!(
+            library_name("vendor.so"),
+            cfg!(not(windows)),
+            "`.so` modules are loadable on macOS and Linux"
+        );
+        assert_eq!(library_name("vendor.dylib"), cfg!(target_os = "macos"));
+        assert_eq!(library_name("vendor.dll"), cfg!(windows));
+        assert!(!library_name("vendor.txt"));
     }
 
     #[test]

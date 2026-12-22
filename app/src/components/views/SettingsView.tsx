@@ -1,15 +1,16 @@
 import { Button, Checkbox, cn, Label, Radio, RadioGroup, Tabs } from "@heroui/react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { Clock, Image as ImageIcon, MapPin, Monitor, Moon, NotebookPen, Plus, Sun, Trash2 } from "lucide-react";
+import { Clock, Image as ImageIcon, LockKeyhole, MapPin, Monitor, Moon, NotebookPen, Plus, Sun, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { isTauri, type CertFields, type Preferences, type SignatureTemplate } from "../../ipc/api";
 import { stampLines } from "../../lib/stamp";
-import { useCertificates, usePreferences, useSavePreferences } from "../../queries";
+import { tokenSessionOptions } from "../../lib/tokenSession";
+import { useCertificates, usePreferences, useSavePreferences, useSaveSettings, useSettings } from "../../queries";
 import { useApp, type Theme } from "../../stores/app";
 import { AboutPanel } from "../About";
 import { Page } from "../Page";
 import { toast } from "../Toasts";
-import { TextInput } from "../ui/Fields";
+import { SelectField, TextInput } from "../ui/Fields";
 import { IconButton } from "../ui/IconButton";
 import { Panel, Section, SettingRow } from "../ui/Section";
 import { Toggle } from "../ui/Toggle";
@@ -222,6 +223,39 @@ function TemplateEditor({ prefs, onSave }: { prefs: Preferences; onSave: (p: Pre
   );
 }
 
+/** How long an unlocked token stays unlocked (in memory only) while unused. */
+function TokenSessionSection() {
+  const settings = useSettings();
+  const save = useSaveSettings();
+  const s = settings.data;
+  if (!s) return null;
+  return (
+    <Section title="Phiên token" description="Mã PIN không bao giờ được lưu xuống đĩa.">
+      <Panel>
+        <SettingRow
+          icon={LockKeyhole}
+          title="Tự khóa token sau khi không dùng"
+          description="Token đã mở khóa chỉ giữ trong bộ nhớ; hết thời gian này MacSigner đăng xuất token và hỏi lại PIN. Không bao giờ: giữ mở đến khi thoát ứng dụng."
+        >
+          <SelectField
+            className="w-40"
+            label="Tự khóa token sau khi không dùng"
+            hideLabel
+            value={s.token_session_minutes}
+            options={tokenSessionOptions(s.token_session_minutes)}
+            onChange={(minutes) =>
+              save.mutate(
+                { ...s, token_session_minutes: minutes },
+                { onSuccess: () => toast.ok("Đã lưu"), onError: (e) => toast.error("Không lưu được", e) },
+              )
+            }
+          />
+        </SettingRow>
+      </Panel>
+    </Section>
+  );
+}
+
 export function SettingsView() {
   const app = useApp();
   const prefs = usePreferences();
@@ -285,6 +319,7 @@ export function SettingsView() {
               </Panel>
             </Section>
           )}
+          <TokenSessionSection />
         </Tabs.Panel>
 
         <Tabs.Panel id="appearance" className="pt-6">

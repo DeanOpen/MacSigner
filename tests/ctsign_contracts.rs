@@ -9,8 +9,13 @@ use macsigner::ctsign::{
     model::{HashInfo, Response, SignHashRequest},
     signing::{self, Identity, SigningState},
 };
+use macsigner::{
+    ctsign::{approval::Approver, model::CertificateInfo},
+    esign::bridge::{Backend, Key, KeyRequest},
+};
 use rsa::{RsaPrivateKey, pkcs8::DecodePrivateKey};
 use serde_json::{Value, json};
+use std::sync::Arc;
 use std::{path::Path, sync::atomic::Ordering};
 use tower::ServiceExt;
 
@@ -246,7 +251,7 @@ async fn certificate_wire_shape_and_unimplemented_operations_are_honest() {
         STANDARD.decode(cert["pemCert"].as_str().unwrap()).unwrap(),
         include_bytes!("fixtures/ctsign/certificate.der")
     );
-    for action in ["signxml", "signooxml"] {
+    for action in ["signooxml"] {
         let (_, response) = call(
             state(),
             "POST",
@@ -336,4 +341,115 @@ async fn signpdf_follows_original_contract() {
     let reports = macsigner::pdf::verify(&signed);
     assert_eq!(reports.len(), 2);
     assert!(reports.iter().all(|r| r.valid()));
+}
+
+#[tokio::test]
+async fn signxml_returns_the_input_with_a_signature_inserted() {
+    let xml = "<?xml version=\"1.0\"?>\r\n<HSoThueDTu xmlns=\"urn:test\">\r\n  <HSoKhaiThue id=\"ID1\">á</HSoKhaiThue>\r\n</HSoThueDTu>";
+    let state = state();
+    let serial = state.certificates().unwrap()[0].serinumber.clone();
+    let body = json!({
+        "requestId": "r1", "serinumber": serial,
+        "dataFile": STANDARD.encode(format!("\u{feff}{xml}")),
+        "dataBV": ["HSoKhaiThue"], "cks": "HSoThueDTu/CKyDTu",
+    });
+    let path = "/api/HubClient/signxml";
+    let (_, locked) = call(state.clone(), "POST", path, body.clone()).await;
+    assert_eq!(locked["status"], 403);
+    state
+        .api_signing_enabled
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let (_, response) = call(state, "POST", path, body).await;
+    assert_eq!(response["status"], 200, "{response}");
+    let signed =
+        String::from_utf8(STANDARD.decode(response["data"].as_str().unwrap()).unwrap()).unwrap();
+    let start = signed.find("<CKyDTu><Signature ").unwrap();
+    let end = signed.find("</CKyDTu>").unwrap() + "</CKyDTu>".len();
+    assert_eq!(format!("{}{}", &signed[..start], &signed[end..]), xml);
+    assert!(signed.contains("<Reference URI=\"#ID1\">"));
+}
+
+/// Stands in for the desktop prompt: lists one certificate and approves or declines.
+struct Prompt {
+    listed: SigningState,
+    approve: bool,
+    asked: std::sync::Mutex<Vec<String>>,
+}
+
+impl Backend for Prompt {
+    fn with_key(
+        &self,
+        request: &KeyRequest,
+        _sign: &mut dyn FnMut(&dyn Key) -> Result<(), Box<dyn std::error::Error>>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        self.asked.lock().unwrap().push(request.code.clone());
+        if self.approve {
+            Ok(())
+        } else {
+            Err("declined".into())
+        }
+    }
+}
+
+impl Approver for Prompt {
+    fn available_certificates(&self) -> anyhow::Result<Vec<CertificateInfo>> {
+        self.listed.certificates()
+    }
+}
+
+#[tokio::test]
+async fn with_a_prompt_every_signature_is_confirmed_there() {
+    for approve in [true, false] {
+        let state = state();
+        let serial = state.certificates().unwrap()[0].serinumber.clone();
+        let prompt = Arc::new(Prompt {
+            listed: state.clone(),
+            approve,
+            asked: Default::default(),
+        });
+        assert!(state.approver.set(prompt.clone()).is_ok());
+        let xml = "<a><b id=\"1\"/></a>";
+        let body = json!({
+            "serinumber": serial, "dataFile": STANDARD.encode(xml),
+            "dataBV": ["b"], "cks": "a/s",
+        });
+        // The API switch is off: the prompt is the permission.
+        let (_, response) = call(state.clone(), "POST", "/api/HubClient/signxml", body).await;
+        assert_eq!(
+            response["status"],
+            if approve { 200 } else { 403 },
+            "{response}"
+        );
+        assert_eq!(response["data"].is_null(), !approve);
+        let unknown = json!({"serinumber": "01", "sig": []});
+        let (_, response) = call(state, "POST", "/api/HubClient/signpdf", unknown).await;
+        assert_eq!(response["status"], 404);
+        assert_eq!(*prompt.asked.lock().unwrap(), ["CTSIGN_SIGNXML"]);
+    }
+}
+
+#[tokio::test]
+async fn only_tax_portals_see_certificates_that_are_not_loaded() {
+    let state = SigningState::default();
+    let prompt = Arc::new(Prompt {
+        listed: self::state(),
+        approve: false,
+        asked: Default::default(),
+    });
+    assert!(state.approver.set(prompt).is_ok());
+    for (origin, status) in [
+        ("https://dichvucong.gdt.gov.vn", 200),
+        ("https://other.example", 0),
+    ] {
+        let request = Request::builder()
+            .method("POST")
+            .uri("/api/HubClient/GetCert")
+            .header(header::ORIGIN, origin)
+            .body(Body::empty())
+            .unwrap();
+        let response = api::router(state.clone()).oneshot(request).await.unwrap();
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(value["status"], status, "{origin}");
+    }
 }
