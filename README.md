@@ -23,7 +23,7 @@ Những việc trước nay chỉ làm được trên Windows. Không cần mư�
 </div>
 
 > [!WARNING]
-> **MacSigner đang ở giai đoạn Alpha (đang phát triển).** Hôm nay ứng dụng đã ký và kiểm tra được chữ ký PDF, và đã nhận lệnh ký kê khai thuế trực tuyến từ trang thuế điện tử. Tính năng kê khai trực tuyến mới được kiểm thử với chứng thư thử nghiệm, **chưa được thử trên cổng thuế thật với USB token thật**. Hãy giữ lại công cụ ký hiện có cho các hồ sơ cần nộp đúng hạn. Xem [Trạng thái phát triển](#trạng-thái-phát-triển).
+> **MacSigner đang ở giai đoạn Alpha (đang phát triển).** Ứng dụng ký và kiểm tra được chữ ký PDF. Trên cổng thật với USB token Viettel-CA V5 (một máy, một token), đã ký được tờ khai XML ở cổng dịch vụ công và giấy nộp tiền (`NTDT_CER_001`) ở trang thuế điện tử; các lệnh ký khác chưa được thử trên cổng thật. Hãy giữ lại công cụ ký hiện có cho các hồ sơ cần nộp đúng hạn. Xem [Trạng thái phát triển](#trạng-thái-phát-triển).
 
 ## Vì sao có MacSigner?
 
@@ -47,10 +47,10 @@ Kết quả là người dùng Mac, từ kế toán, chủ doanh nghiệp đến
 |---|---|
 | Ký số tệp PDF: hợp đồng, công văn, tài liệu đính kèm hồ sơ | **Dùng được ngay** |
 | Kiểm tra chữ ký số trên tệp PDF nhận được | **Dùng được ngay** |
-| Ký kê khai thuế trực tuyến (thay cho plugin ký eSigner chỉ có trên Windows) | **Đã có, đang thử nghiệm.** MacSigner nhận các lệnh ký kê khai trực tuyến (`CER_001`, `ONLINE_XML_CER_001`, `ONLINE_SUBMIT_SIGNING_001`) từ trang thuế điện tử, hỏi bạn xác nhận rồi mới ký. Chữ ký trùng khớp từng byte với chữ ký mẫu của plugin gốc. Chưa được thử trên cổng thuế thật với USB token thật |
-| Ký tờ khai thuế dạng tệp XML (kê khai ngoại tuyến) | **Đang phát triển** |
-| Ký hồ sơ trên cổng dịch vụ công | **Trong lộ trình** |
-| Ký cho trang hóa đơn điện tử dùng API tương thích CTSigningHub | Đã có API (`GetCert`, `SignHash`, `signpdf`) |
+| Ký trên trang thuế điện tử (thay cho plugin ký eSigner chỉ có trên Windows) | **Đang thử nghiệm.** Nhận `CER_001`, `ONLINE_XML_CER_001`, `ONLINE_SUBMIT_SIGNING_001`, `NTDT_CER_001` (giấy nộp tiền) và `NTDT_CER_002` (đăng ký dịch vụ), hỏi bạn xác nhận rồi mới ký. `NTDT_CER_001` đã nộp được trên cổng thật; các lệnh còn lại chúng tôi chưa thử |
+| Ký tờ khai thuế dạng tệp XML (kê khai ngoại tuyến, ký tệp trong ứng dụng) | **Đang phát triển** |
+| Ký tờ khai XML trên cổng dịch vụ công (`HubClient/signxml`) | **Đang thử nghiệm.** Đã ký được trên `dichvucong.gdt.gov.vn`; `signooxml` chưa có |
+| Ký cho trang dùng API tương thích CTSigningHub | Đã có `GetCert`, `SignHash`, `signpdf`, `signxml` |
 
 <p align="center">
 <img src="assets/readme/screenshots/ky-thue-dien-tu.png" alt="Hộp thoại xác nhận khi trang thuế điện tử yêu cầu ký số" width="820"><br>
@@ -217,10 +217,12 @@ Cổng thuế điện tử và nhiều trang hóa đơn điện tử không tự
 
 | Dịch vụ | Địa chỉ mặc định | Dùng cho | Trạng thái |
 |---|---|---|---|
-| **ESIGN** | `ws://127.0.0.1:8768/plugin/sign` (dự phòng cổng 8769) | Cổng thuế điện tử, kê khai trực tuyến (thay cho plugin ký eSigner) | Ký `CER_001`, `ONLINE_XML_CER_001`, `ONLINE_SUBMIT_SIGNING_001` sau khi bạn xác nhận trong ứng dụng; chưa thử trên cổng thật |
-| **CTSIGN** | `http://127.0.0.1:32001` | Trang dùng API tương thích CTSigningHub, như một số trang hóa đơn điện tử | Đã có `GetCert`, `SignHash`, `signpdf` |
+| **ESIGN** | `ws://127.0.0.1:8768/plugin/sign` (dự phòng cổng 8769) | Cổng thuế điện tử (thay cho plugin ký eSigner) | Ký `CER_001`, `ONLINE_XML_CER_001`, `ONLINE_SUBMIT_SIGNING_001`, `NTDT_CER_001`, `NTDT_CER_002` sau khi bạn xác nhận trong ứng dụng; mới `NTDT_CER_001` được thử trên cổng thật |
+| **CTSIGN** | `http://127.0.0.1:32001` | Cổng dịch vụ công và trang dùng API tương thích CTSigningHub | Đã có `GetCert`, `SignHash`, `signpdf`, `signxml` |
 
-Cả hai chỉ lắng nghe trên chính máy của bạn (`127.0.0.1`) và kiểm tra nguồn gọi (Origin, Host) trước khi xử lý. Với CTSIGN, trang web **chỉ ký được khi bạn bật** "Cho phép trang web ký qua API". Với ESIGN, **mỗi lần ký đều cần bạn xác nhận** trong hộp thoại của ứng dụng; nếu bạn từ chối hoặc không trả lời trong 2 phút, trang thuế nhận kết quả không thành công.
+Cả hai chỉ lắng nghe trên chính máy của bạn (`127.0.0.1`) và kiểm tra nguồn gọi (Origin, Host) trước khi xử lý. Với cả hai, **mỗi lần ký đều cần bạn xác nhận** trong hộp thoại của ứng dụng (nhập PIN nếu token đang khóa); nếu bạn từ chối hoặc không trả lời trong 2 phút, trang web nhận kết quả không thành công. Khi token còn khóa, CTSIGN chỉ liệt kê chứng thư cho các trang `https://*.gdt.gov.vn`. Hộp thoại CTSIGN mới qua kiểm thử tự động, chưa thử với token và cổng thật.
+
+Hộp thoại **không hiện số tiền hay tài khoản** của giấy nộp tiền: hãy kiểm tra trên trang thuế trước khi bấm ký. Nếu cổng báo lỗi sau khi ký, hãy tra cứu giấy nộp tiền trước khi ký lại để tránh nộp hai lần.
 
 Ký từ trang thuế điện tử chỉ có trong ứng dụng cài từ bộ cài (`.dmg` trên Mac). Chế độ dòng lệnh và chế độ chạy nền không có hộp thoại xác nhận nên sẽ từ chối các lệnh ký này.
 
@@ -273,7 +275,7 @@ Không. MacSigner dùng chính bộ kết nối USB token mà nhà cung cấp đ
 
 <br>
 
-Đang thử nghiệm. MacSigner đã nhận lệnh ký kê khai trực tuyến từ trang thuế điện tử: khi trang thuế gửi yêu cầu, ứng dụng hiện hộp thoại để bạn chọn chứng thư, nhập PIN và xác nhận. Tính năng này đã qua kiểm thử tự động với chứng thư thử nghiệm nhưng chưa được thử trên cổng thuế thật với USB token thật. Trong lúc chờ kiểm chứng, hãy giữ công cụ ký hiện tại cho các kỳ kê khai cần nộp đúng hạn. Nếu bạn thử và gặp lỗi, hãy mở một [issue](../../issues).
+Đang thử nghiệm. Khi trang thuế gửi yêu cầu ký, ứng dụng hiện hộp thoại để bạn chọn chứng thư, nhập PIN và xác nhận. Trên cổng thật với một USB token Viettel-CA V5, đã nộp được giấy nộp tiền điện tử (`NTDT_CER_001`); một lần thử trước đó bị cổng báo lỗi cấu trúc gói tin, ký lại thì được và chưa rõ nguyên nhân. Các lệnh ký tờ khai trực tuyến mới qua kiểm thử với chứng thư thử nghiệm. Hãy giữ công cụ ký hiện tại cho các kỳ cần nộp đúng hạn. Nếu gặp lỗi, hãy mở một [issue](../../issues).
 
 </details>
 
@@ -282,7 +284,7 @@ Không. MacSigner dùng chính bộ kết nối USB token mà nhà cung cấp đ
 
 <br>
 
-Ký trực tiếp trên cổng dịch vụ công nằm trong lộ trình của MacSigner. Hiện tại, nếu thủ tục cho phép đính kèm tệp PDF đã ký số, bạn có thể ký tệp đó bằng MacSigner rồi tải lên như bình thường.
+Bật dịch vụ **CTSIGN** để ký tờ khai XML trên `dichvucong.gdt.gov.vn`: cổng gửi yêu cầu, MacSigner hỏi bạn xác nhận rồi ký. Lưu ý cổng có thể nộp hồ sơ ngay sau khi nhận chữ ký. Ký tài liệu Office (`signooxml`) chưa được hỗ trợ.
 
 </details>
 
@@ -306,7 +308,7 @@ Không. MacSigner là phần mềm độc lập, tương thích về giao thức
 
 ## Trạng thái phát triển
 
-MacSigner đang ở giai đoạn **Alpha**: ký và kiểm tra PDF đã dùng được, ký kê khai thuế trực tuyến đã có và đang chờ kiểm chứng trên cổng thật; ký tờ khai XML và cổng dịch vụ công là phần đang được tập trung phát triển.
+MacSigner đang ở giai đoạn **Alpha**: ký và kiểm tra PDF đã dùng được; ký trên cổng dịch vụ công và trang thuế điện tử đang được thử nghiệm và kiểm chứng dần trên cổng thật.
 
 | Hạng mục | Tình trạng |
 |---|---|
@@ -317,9 +319,9 @@ MacSigner đang ở giai đoạn **Alpha**: ký và kiểm tra PDF đã dùng đ
 | USB token trên macOS | Phụ thuộc nhà cung cấp có bộ kết nối cho Mac hay không |
 | API ký tương thích CTSigningHub (CTSIGN) | Đã có |
 | Lõi ký kê khai thuế trực tuyến (`CER_001`, `ONLINE_XML_CER_001`, `ONLINE_SUBMIT_SIGNING_001`) | Đã có, khớp từng byte với chữ ký mẫu của plugin gốc; thử được trong mục **Kiểm thử** |
-| Kê khai trực tuyến trên trang thuế điện tử (ESIGN) | Đã có, ký sau khi bạn xác nhận trong ứng dụng; đã kiểm thử với chứng thư thử nghiệm, chưa thử trên cổng thật với USB token thật |
-| Ký tờ khai thuế dạng tệp XML (XMLDSig) | Đang phát triển |
-| Ký hồ sơ trên cổng dịch vụ công | Trong lộ trình |
+| Ký trên trang thuế điện tử (ESIGN) | Đang thử nghiệm: `NTDT_CER_001` đã chạy trên cổng thật; lệnh khác chưa thử |
+| Ký tệp tờ khai XML trong ứng dụng | Đang phát triển |
+| Ký tờ khai XML trên cổng dịch vụ công (CTSIGN) | Đang thử nghiệm, đã ký trên cổng thật |
 | Dấu thời gian (timestamp) RFC 3161 | Chưa có |
 | Kiểm tra đầy đủ chuỗi chứng thực và thu hồi (OCSP, CRL) | Chưa có |
 | Ký tài liệu Office | Chưa có |
